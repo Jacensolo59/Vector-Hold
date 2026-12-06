@@ -4,6 +4,9 @@ extends Node
 var _players: Array[AudioStreamPlayer] = []
 var _streams: Dictionary = {}
 var _unlocked: bool = false
+var _next_play: Dictionary = {}
+var _music: AudioStreamPlayer
+const HIT_SOUND = preload("res://audio/hit.wav")
 const RATE := 22050
 
 
@@ -16,7 +19,7 @@ func _ready() -> void:
 		"tesla": _tesla(),
 		"flame": _flame(),
 		"drone": _drone(),
-		"hit": _hit(),
+		"hit": HIT_SOUND,
 		"hull": _hull(),
 		"level": _arpeggio(),
 		"dead": _dead(),
@@ -25,11 +28,33 @@ func _ready() -> void:
 		var player := AudioStreamPlayer.new()
 		add_child(player)
 		_players.append(player)
+	_music = AudioStreamPlayer.new()
+	add_child(_music)
 	_apply_bus()
+	call_deferred("_build_music")
+
+
+func _process(_dt: float) -> void:
+	if not _unlocked or _music == null or _music.stream == null:
+		return
+	if Profile.music_volume <= 0.01:
+		if _music.playing:
+			_music.stop()
+		return
+	if not _music.playing:
+		_music.volume_db = _music_db()
+		_music.play()
+
+
+func _build_music() -> void:
+	_music.stream = _music_loop()
+	if _unlocked:
+		_start_music()
 
 
 func unlock() -> void:
 	_unlocked = true
+	_start_music()
 
 
 func play(kind: String) -> void:
@@ -39,6 +64,20 @@ func play(kind: String) -> void:
 		return
 	if not _streams.has(kind):
 		return
+	var now := Time.get_ticks_msec() * 0.001
+	if now < float(_next_play.get(kind, 0.0)):
+		return
+	var gap := 0.0
+	match kind:
+		"laser":
+			gap = 0.12
+		"flame":
+			gap = 0.16
+		"drone":
+			gap = 0.07
+		"hit":
+			gap = 0.18
+	_next_play[kind] = now + gap
 	for player in _players:
 		if not player.playing:
 			player.stream = _streams[kind]
@@ -49,36 +88,93 @@ func play(kind: String) -> void:
 
 func apply_volume() -> void:
 	_apply_bus()
+	if _music != null:
+		_music.volume_db = _music_db()
+		if Profile.music_volume <= 0.01 and _music.playing:
+			_music.stop()
+		elif _unlocked:
+			_start_music()
+
+
+func _start_music() -> void:
+	if _music == null or Profile.music_volume <= 0.01:
+		return
+	_music.volume_db = _music_db()
+	if not _music.playing:
+		_music.play()
+
+
+func _music_db() -> float:
+	return linear_to_db(clampf(Profile.music_volume, 0.001, 1.0))
 
 
 func _apply_bus() -> void:
 	var bus := AudioServer.get_bus_index("Master")
-	if Profile.sfx_volume <= 0.001:
-		AudioServer.set_bus_mute(bus, true)
-	else:
-		AudioServer.set_bus_mute(bus, false)
-		AudioServer.set_bus_volume_db(bus, linear_to_db(Profile.sfx_volume))
+	var silent := Profile.sfx_volume <= 0.001 and Profile.music_volume <= 0.001
+	AudioServer.set_bus_mute(bus, silent)
+	if not silent:
+		AudioServer.set_bus_volume_db(bus, 0.0)
 
 
 func _ui() -> AudioStreamWAV:
 	return _sweep(0.045, 740.0, 990.0, 0.2, 0.0, 1.4)
 
 
+func _music_loop() -> AudioStreamWAV:
+	# Four seconds at a low rate. Restarted from _process. A native loop of a
+	# long script-built clip crashes the audio mixer on Android and Windows.
+	var rate := 11025
+	var dur := 4.0
+	var count := rate * 4
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var low := 0.0
+	var fifth := 0.0
+	var step := 1.0 / float(rate)
+	for i in count:
+		var t := float(i) * step
+		low += TAU * 55.0 * step
+		fifth += TAU * 82.5 * step
+		var breath := 0.72 + 0.28 * sin(TAU * t / dur)
+		var pad := (sin(low) * 0.55 + sin(fifth) * 0.28) * breath
+		var pulse := 0.0
+		var slot := fposmod(t, 2.0)
+		if slot < 0.2:
+			pulse = sin(TAU * 70.0 * slot) * exp(-slot * 18.0)
+		var note := _music_note(t, 0.35, 220.0, 0.5) + _music_note(t, 1.3, 165.0, 0.55) + _music_note(t, 2.25, 247.5, 0.45) + _music_note(t, 3.15, 330.0, 0.4)
+		var sample := (pad * 0.34 + pulse * 0.12 + note) * 0.55
+		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	var stream := _wav(data)
+	stream.mix_rate = rate
+	return stream
+
+
+func _music_note(t: float, at: float, freq: float, hold: float) -> float:
+	var u := t - at
+	if u < 0.0 or u > hold:
+		return 0.0
+	return sin(TAU * freq * u) * exp(-u * 3.2) * 0.22
+
+
 func _rail() -> AudioStreamWAV:
-	# A short crack: noise spike, then a metal chirp falling fast.
-	var dur := 0.055
+	# Low cannon boom. No high chirp, so it does not read as a laser.
+	var dur := 0.7
 	var count := _count(dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
 	var phase := 0.0
+	var brown := 0.0
 	for i in count:
+		var t := float(i) / float(RATE)
 		var u := float(i) / float(count)
-		var freq := lerpf(2400.0, 680.0, u)
+		var freq := lerpf(62.0, 28.0, u)
 		phase += TAU * freq / float(RATE)
-		var crack := (randf() * 2.0 - 1.0) * pow(1.0 - u, 6.0)
-		var body := sin(phase) * 0.65 + sin(phase * 2.15) * 0.22
-		var env := pow(1.0 - u, 1.35)
-		_write(data, i, (crack * 0.85 + body * env) * 0.42, dur, float(i) / float(RATE))
+		brown = clampf(brown * 0.985 + (randf() * 2.0 - 1.0) * 0.09, -1.0, 1.0)
+		var attack := clampf(t / 0.01, 0.0, 1.0)
+		var env := attack * exp(-t * 2.4)
+		var body := sin(phase) * 0.72 + sin(phase * 0.49) * 0.28
+		var blast := brown * (1.0 if t < 0.06 else 0.35)
+		_write(data, i, (body * 0.9 + blast * 0.42) * env, dur, t)
 	return _wav(data)
 
 
@@ -163,10 +259,6 @@ func _flame() -> AudioStreamWAV:
 
 func _drone() -> AudioStreamWAV:
 	return _sweep(0.04, 980.0, 1560.0, 0.16, 0.05, 1.8)
-
-
-func _hit() -> AudioStreamWAV:
-	return _sweep(0.035, 1800.0, 900.0, 0.16, 0.15, 2.2)
 
 
 func _hull() -> AudioStreamWAV:

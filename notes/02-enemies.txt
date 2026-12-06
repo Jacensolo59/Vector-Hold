@@ -22,34 +22,33 @@ with no bend. Defense, the number under each ship, uses enemy.def_curve the
 same way as hull, with its own grace and bend.
 
 A match level is only a small damage bump. It will not carry a run.
-With no research the opening is comfortable, the round-10 boss is a spike,
-and the line breaks in the mid to high teens. In-match cards push that a
-little. Research is what clears rounds this account could not clear before.
-The bend still beats a fully researched ship if the run goes deep, so the
-next deploy is always trying for a higher best round.
+With no research the opening is comfortable and the round-10 boss is a fight.
+An unresearched gun stalls around round 40. Research and the later weapons
+are what push a run toward round 70 or 80. The bend still wins if the run
+goes on long enough, so the next deploy is always trying for a higher best round.
 
 HEX BOSS
   One hexagon comes down the center on every 10th round (10, 20, 30...).
-  Hull 420 + 18 per round, then the shared hull curve and the boss-round bonus.
-  Defense 80, then the defense curve. Slower than the others.
-  Attack 30, then the attack curve. Melee.
-  Each boss round also adds 10% hull to every enemy, including the boss.
-  That bonus stacks and lasts until the match ends. Round 10 is +10%.
-  Round 20 is +20%. A new match clears it.
+  Hull 300 + 14 per round, then the shared hull curve and the boss-round bonus.
+  Defense 48, then the defense curve. Slower than the others.
+  Attack 24, then the attack curve. Melee.
+  Each boss round also adds 6% hull to every enemy, including the boss.
+  That bonus stacks and lasts until the match ends. Round 10 is +6%.
+  Round 20 is +12%. A new match clears it.
   The first boss is a spike you can survive. Later bosses are the run's wall.
 
 CIRCLE  basic
   Hull 10 + 2.4 per round
   Defense 10, then the defense curve
-  Forward 240
+  Forward 290
   Side 145
   Attack 9, then the attack curve
   Range melee
 
 SQUARE  tank
-  Hull 48 + 6.5 per round
-  Defense 28, then the defense curve
-  Forward 155
+  Hull 40 + 6.5 per round
+  Defense 20, then the defense curve
+  Forward 205
   Side 95
   Attack 12, then the attack curve
   Range melee
@@ -57,9 +56,9 @@ SQUARE  tank
 TRIANGLE  fast
   Hull 14 + 1.3 per round
   Defense 5, then the defense curve
-  Forward 420
+  Forward 470
   Side 250
-  Attack 15, then the attack curve
+  Attack 12, then the attack curve
   Range melee
 
 RECTANGLE  ranged
@@ -85,12 +84,15 @@ CHEVRON  guard, from round 6, only after Tesla is unlocked
   A tesla stun opens it. Conductive then makes the hits that land hurt more.
 
 CROSS  support, from round 7
-  It does not attack. It moves onto the ship with the most hull left and restores
-  6% of that ship's max hull each second. Kill it or the tank and the hex boss outlast the round.
-  A stun freezes the healing.
+  It does not attack. It locks onto the fullest ship and stays there until that ship
+  dies or another is clearly fuller, then moves onto it. Healing starts only once it
+  is close. Other ships get 6% of max hull each second. On the hex boss that rate starts at
+  20% of normal (about 1.2% of the boss per second) and rises 15 points of that
+  fraction on each later boss, until it is the full 6% again. Kill the cross
+  or the boss outlasts the round. A stun freezes the healing.
 
 MINE  timed hull hit, from round 8
-  It does not shoot and it does not ram. Partway down the lane it arms.
+  It does not shoot and it does not ram. It arms at 75% of the way to the hull.
   1.35 seconds later the hull takes the hit, even if you killed the mine after it armed.
   Killing it before it arms stops the blast. You get no gold if it goes off on its own.
 

@@ -55,6 +55,7 @@ func _load() -> void:
 			if typeof(parsed) == TYPE_DICTIONARY:
 				overrides = parsed
 				_migrate_enemy_percents()
+				_drop_regen_override()
 	_reindex()
 
 
@@ -87,6 +88,18 @@ func _migrate_enemy_percents() -> void:
 		var value := float(overrides[key])
 		if value > 0.0 and value < 1.0:
 			overrides[key] = value * 100.0
+			changed = true
+	if changed:
+		_save()
+
+
+func _drop_regen_override() -> void:
+	# 1.0.86 sets hull regen to 0.6 every 2 seconds. A saved console value
+	# would keep the old interval.
+	var changed := false
+	for path in ["player.regen", "player.regen_every"]:
+		if overrides.has(path):
+			overrides.erase(path)
 			changed = true
 	if changed:
 		_save()

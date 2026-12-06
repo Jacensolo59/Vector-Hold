@@ -1,0 +1,16 @@
+ACHIEVEMENTS
+
+FEATS on the main screen opens the list. POINTS on the status box is the bank.
+
+Completing one adds its points once. The points are saved with the rest of the
+account. Nothing spends them yet. They are for special upgrades later.
+
+Progress already on the account counts. A best round of 25 completes Hold
+twenty-five the next time the game checks, which is on load, at the end of a
+run, and when gold, act XP, or research changes.
+
+A run is recorded when the hull breaks or you abandon. Kills, damage, a bare
+rail run, a full weapon fit, and a low-hull round are checked then.
+
+Reset Progress in Settings clears feats and the point bank along with gold,
+research, and best round.

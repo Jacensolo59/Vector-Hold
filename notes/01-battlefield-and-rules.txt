@@ -1,10 +1,9 @@
 BATTLEFIELD AND RULES
 
-The live field is 12000 long by 1000 wide.
-The document length is 3000, with weapons capped at 2750.
-The live lane is four times that, and every weapon range is scaled by the same
-four, so a railgun still reaches most of the approach. Ships spawn at the top
-and take the full length to reach the hull.
+The live field is 1000 wide by 12000 long. Weapon range is capped at 11000.
+Width and length are fitted to the battle view separately, so a round ship stays
+round on screen while the lane itself is stretched to fill the phone or monitor.
+Ships spawn at the top and take the full length to reach the hull.
 The whole lane is drawn as open space. There is no gridded panel.
 Stars drift down the view. A faint amber line is the hull, the full width
 of the field, just above the weapon tray.
@@ -30,8 +29,11 @@ Contact
   Mines do not ram. They arm partway down the lane and the blast hits the hull on a fuse.
   Crosses do not ram or shoot. They stick to the fullest ship and heal it.
   They do not home on the ship, except the cross. Each other one keeps a lane and weaves.
+  Side speed caps that weave. The ship eases onto the curve instead of stepping past it
+  and flipping back. Ships that overlap slide their lanes apart. They are not shoved
+  up or down the field, so a shooter that has stopped does not stutter at its range.
 - Rectangles stop at their weapon range and shoot on a timer.
-  The document does not give that timer. The default is enemy.fire_interval = 2.2 seconds.
+  The document does not give that timer. The default is enemy.fire_interval = 2.5 seconds.
 
 Targeting
 - Railgun, laser, and tesla pick the ship that will hurt the hull soonest.

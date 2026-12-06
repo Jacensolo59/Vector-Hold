@@ -17,6 +17,7 @@ var _planets: Array = []
 var _void := Color(0.008, 0.012, 0.028)
 var _built := Vector2.ZERO
 var _space_seed := -1
+var _sky: ImageTexture
 
 
 func _ready() -> void:
@@ -127,6 +128,13 @@ func _draw() -> void:
 		var body: float = float(shot.scale)
 		if body < 0.05:
 			body = 1.0
+		if str(shot.kind) != "rail" and shot.trail.size() >= 2:
+			var count := int(shot.trail.size())
+			for i in count - 1:
+				var fade := float(i + 1) / float(count)
+				var a: Vector2 = shot.trail[i]
+				var b: Vector2 = shot.trail[i + 1]
+				draw_line(_to(a), _to(b), Color(1.0, 0.45, 0.12, 0.12 + 0.5 * fade), maxf(1.0, 1.8 * s * body), true)
 		var tail_design: float = 14.0
 		if str(shot.kind) == "rail":
 			tail_design = 12.0
@@ -197,6 +205,7 @@ func _draw() -> void:
 	var radius := ScreenFit.ship_radius(size)
 	var ship_at := _to(player)
 	Shapes.draw_ship(self, ship_at, radius)
+	Shapes.draw_fitout(self, ship_at, radius, battle.owned)
 	var flicker: float = 0.45 + 0.55 * absf(sin(float(battle.clock) * 18.0))
 	draw_circle(ship_at + Vector2(-radius * 0.34, radius * 0.7), radius * 0.09, Color(1.0, 0.5, 0.18, flicker))
 	draw_circle(ship_at + Vector2(radius * 0.34, radius * 0.7), radius * 0.09, Color(1.0, 0.5, 0.18, flicker * 0.85))
@@ -207,22 +216,52 @@ func _draw() -> void:
 		var alpha := clampf(float(floater["life"]) / 0.7, 0.0, 1.0)
 		var pos := _to(Vector2(floater["x"], floater["y"]))
 		draw_string(font, pos, str(floater["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(14.0 * s)), Color(floater["color"], alpha))
-	if battle.banner_life > 0.0:
-		var title := UIKit.font_bold()
-		var text: String = battle.banner
-		var banner_size := int(round(28.0 * s))
-		var width := title.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size).x
-		draw_string(title, Vector2((size.x - width) * 0.5, 42.0 * s), text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size, UIKit.AMBER)
-	if battle.intro_life > 0.0:
-		var hint := "Enemies come from the top. Weapons fire on their own."
-		var hint_font := UIKit.font_body()
-		var hint_w := minf(size.x - 24.0 * s, 460.0 * s)
-		draw_string(hint_font, Vector2((size.x - hint_w) * 0.5, 78.0 * s), hint, HORIZONTAL_ALIGNMENT_CENTER, hint_w, int(round(16.0 * s)), UIKit.TEXT)
+	if battle.banner_life > 0.0 or battle.intro_life > 0.0:
+		var portrait := size.y > size.x * 1.15
+		var pad := 10.0 * s
+		var box_bottom := 42.0 * s
+		if portrait:
+			box_bottom = pad + 96.0 * s
+			var hud = battle.get("_hud")
+			if hud != null and is_instance_valid(hud) and hud.offset_bottom > pad:
+				box_bottom = hud.offset_bottom
+		if battle.banner_life > 0.0:
+			var title := UIKit.font_bold()
+			var text: String = battle.banner
+			var banner_size := int(round(28.0 * s))
+			if portrait:
+				var max_w := size.x - pad * 2.0
+				var width := title.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size).x
+				while width > max_w and banner_size > 14:
+					banner_size -= 1
+					width = title.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size).x
+				draw_string(title, Vector2(pad, box_bottom + 8.0 * s + float(banner_size)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size, UIKit.AMBER)
+			else:
+				var width := title.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size).x
+				draw_string(title, Vector2((size.x - width) * 0.5, 42.0 * s), text, HORIZONTAL_ALIGNMENT_LEFT, -1, banner_size, UIKit.AMBER)
+		if battle.intro_life > 0.0:
+			var hint := "Enemies come from the top. Weapons fire on their own."
+			var hint_font := UIKit.font_body()
+			var hint_size := int(round(16.0 * s))
+			if portrait:
+				var hint_w := size.x - pad * 2.0
+				var hint_y := box_bottom + 8.0 * s + float(hint_size)
+				if battle.banner_life > 0.0:
+					hint_y += 30.0 * s
+				draw_string(hint_font, Vector2(pad, hint_y), hint, HORIZONTAL_ALIGNMENT_LEFT, hint_w, hint_size, UIKit.TEXT)
+			else:
+				var hint_w := minf(size.x - 24.0 * s, 460.0 * s)
+				draw_string(hint_font, Vector2((size.x - hint_w) * 0.5, 78.0 * s), hint, HORIZONTAL_ALIGNMENT_CENTER, hint_w, hint_size, UIKit.TEXT)
 
 
 func _icon_r(kind: String) -> float:
 	if not _radii.has(kind):
-		_radii[kind] = Shapes.icon_radius(kind, size.x)
+		var radius := Shapes.icon_radius(kind, size.x)
+		# A tall phone is only a few hundred units wide, so the desktop
+		# hitbox would cover the hull readout. Keep them a small slice of it.
+		if size.y > size.x * 1.15:
+			radius = minf(radius, size.x * 0.024)
+		_radii[kind] = radius
 	return float(_radii[kind])
 
 
@@ -262,53 +301,13 @@ func _draw_flame(player: Vector2) -> void:
 
 func _draw_space(s: float) -> void:
 	var seed := int(battle.space_seed)
-	if _built != size or _space_seed != seed:
+	if _sky == null or _built != size or _space_seed != seed:
 		_build_space(seed)
-	var drift: float = float(battle.clock)
-	draw_rect(Rect2(Vector2.ZERO, size), _void, true)
-	for cloud in _nebulae:
-		var nx: float = float(cloud["x"]) * size.x
-		var ny: float = fposmod(float(cloud["y"]) * size.y - drift * float(cloud["v"]) * 4.0, size.y + 120.0) - 60.0
-		var nr: float = float(cloud["r"]) * maxf(size.x, size.y)
-		var ncol: Color = cloud["c"]
-		ncol.a = float(cloud["a"])
-		draw_circle(Vector2(nx, ny), nr, ncol)
-		ncol.a *= 0.55
-		draw_circle(Vector2(nx + nr * 0.18, ny - nr * 0.08), nr * 0.62, ncol)
-	for i in _dust.size():
-		var p: Vector2 = _dust[i]
-		var y := fposmod(p.y + drift * 5.0, size.y)
-		draw_circle(Vector2(p.x, y), maxf(0.4, s * 0.35), Color(0.75, 0.82, 0.95, 0.14))
-	for i in _stars.size():
-		var z: float = _star_z[i]
-		var p: Vector2 = _stars[i]
-		var y := fposmod(p.y + drift * (4.0 + z * 34.0), size.y)
-		var tw: float = 0.55 + 0.45 * sin(drift * (0.7 + z * 1.4) + p.x * 0.015)
-		var col := Color(0.78, 0.86, 0.98)
-		var hue: float = _star_hue[i]
-		if hue > 0.9:
-			col = Color(1.0, 0.78, 0.55)
-		elif hue > 0.78:
-			col = Color(1.0, 0.92, 0.78)
-		elif hue < 0.06:
-			col = Color(0.55, 0.72, 1.0)
-		col.a = (0.18 + z * 0.78) * tw
-		var rad: float = maxf(0.45, s * (0.35 + z * 1.35))
-		draw_circle(Vector2(p.x, y), rad, col)
-		if z > 0.92:
-			draw_line(Vector2(p.x - rad * 2.2, y), Vector2(p.x + rad * 2.2, y), Color(col.r, col.g, col.b, col.a * 0.45), maxf(0.6, s * 0.4), true)
-	for body in _planets:
-		var px: float = float(body["x"]) * size.x
-		var py: float = fposmod(float(body["y"]) * size.y - drift * float(body["v"]) * 6.0, size.y + 100.0) - 50.0
-		var pr: float = float(body["r"]) * s
-		var pcol: Color = body["c"]
-		var at := Vector2(px, py)
-		draw_circle(at, pr * 1.15, Color(pcol.r, pcol.g, pcol.b, 0.08))
-		draw_circle(at, pr, pcol)
-		draw_arc(at, pr, 0.0, TAU, 40, Color(1, 1, 1, 0.22), maxf(1.0, s * 0.7), true)
-		draw_arc(at + Vector2(pr * 0.12, -pr * 0.16), pr * 0.62, PI * 1.1, PI * 1.85, 14, Color(1, 1, 1, 0.16), maxf(1.0, s * 0.55), true)
-		if bool(body["ring"]):
-			draw_arc(at, pr * 1.55, -0.7, PI + 0.5, 28, Color(0.82, 0.86, 0.95, 0.35), maxf(1.0, s * 0.8), true)
+		_bake_sky(s)
+	var h := size.y
+	var shift := fposmod(float(battle.clock) * 22.0, maxf(h, 1.0))
+	draw_texture_rect(_sky, Rect2(0.0, shift - h, size.x, h), false)
+	draw_texture_rect(_sky, Rect2(0.0, shift, size.x, h), false)
 
 
 func _build_space(seed: int) -> void:
@@ -372,6 +371,69 @@ func _build_space(seed: int) -> void:
 			"ring": rng.randf() > 0.5,
 			"v": rng.randf_range(0.12, 0.5),
 		})
+
+
+func _bake_sky(s: float) -> void:
+	var w := maxi(int(size.x), 1)
+	var h := maxi(int(size.y), 1)
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(_void)
+	for cloud in _nebulae:
+		var col: Color = cloud["c"]
+		col.a = float(cloud["a"])
+		_paint_disk(img, float(cloud["x"]) * w, float(cloud["y"]) * h, float(cloud["r"]) * maxf(w, h), col, 3)
+	for i in _dust.size():
+		var p: Vector2 = _dust[i]
+		_plot(img, int(p.x), int(p.y), Color(0.75, 0.82, 0.95, 0.45))
+	for i in _stars.size():
+		var p: Vector2 = _stars[i]
+		var z: float = _star_z[i]
+		var col := Color(0.78, 0.86, 0.98, 0.28 + z * 0.7)
+		var hue: float = _star_hue[i]
+		if hue > 0.9:
+			col = Color(1.0, 0.78, 0.55, col.a)
+		elif hue > 0.78:
+			col = Color(1.0, 0.92, 0.78, col.a)
+		elif hue < 0.06:
+			col = Color(0.55, 0.72, 1.0, col.a)
+		_plot(img, int(p.x), int(p.y), col)
+		if z > 0.7:
+			_plot(img, int(p.x) + 1, int(p.y), Color(col.r, col.g, col.b, col.a * 0.55))
+			_plot(img, int(p.x), int(p.y) + 1, Color(col.r, col.g, col.b, col.a * 0.55))
+	for body in _planets:
+		var col: Color = body["c"]
+		col.a = 0.95
+		var pr: float = float(body["r"]) * s
+		_paint_disk(img, float(body["x"]) * w, float(body["y"]) * h, pr, col, 1)
+	if _sky == null:
+		_sky = ImageTexture.create_from_image(img)
+	else:
+		_sky.set_image(img)
+
+
+func _plot(img: Image, x: int, y: int, col: Color) -> void:
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return
+	img.set_pixel(x, y, col)
+
+
+func _paint_disk(img: Image, cx: float, cy: float, radius: float, col: Color, step: int) -> void:
+	var r := int(ceil(radius))
+	var r2 := radius * radius
+	var y := int(cy) - r
+	var y_end := int(cy) + r
+	var x_end := int(cx) + r
+	while y <= y_end:
+		var x := int(cx) - r
+		var dy := float(y) - cy
+		while x <= x_end:
+			var dx := float(x) - cx
+			if dx * dx + dy * dy <= r2:
+				for oy in step:
+					for ox in step:
+						_plot(img, x + ox, y + oy, col)
+			x += step
+		y += step
 
 
 func _jagged(a: Vector2, b: Vector2, amount: float, seed: float) -> PackedVector2Array:

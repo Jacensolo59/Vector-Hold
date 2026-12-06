@@ -14,8 +14,9 @@ A run:
    Damage ranks are the long game. One run buys a little. A deep run buys one
    expensive rank. There is always a next purchase.
 6. Act level, from lifetime XP, unlocks weapons slowly, then keeps adding a
-   little hull and defense to every future run. Each act is one stretch of
-   the trip home, through their territory. The line is under the act bar.
+   little hull and defense to every future run. You are one hull, trying to get
+   back to your home planet on the other side of the galaxy. Each act is one
+   stretch of that crossing. The line is under the act bar.
 
 Where the code lives:
 - scripts/formulas.gd        pure math, safe to retune and test

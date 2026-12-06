@@ -41,9 +41,13 @@ static func font_mono() -> Font:
 static func px(design: float) -> float:
 	var loop := Engine.get_main_loop()
 	if loop is SceneTree:
-		var w := (loop as SceneTree).root.get_visible_rect().size.x
-		if w > 2.0:
-			return design * w / 1280.0 * 0.66
+		var view := (loop as SceneTree).root.get_visible_rect().size
+		if view.x > 2.0:
+			var base := ScreenFit.design_w
+			# Desktop type is intentionally a little under the 1280 grid.
+			# A phone uses the grid as-is, then the device resolution scales it.
+			var shrink := 0.66 if base >= 1000.0 else 1.0
+			return design * view.x / base * shrink
 	return design
 
 
@@ -74,7 +78,7 @@ static func _bar_fill(ratio: float, color: Color) -> ColorRect:
 	return fill
 
 
-static func volume_row() -> HBoxContainer:
+static func volume_row(kind: String = "sfx") -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", int(px(8.0)))
 	var down := button("-", false)
@@ -103,19 +107,30 @@ static func volume_row() -> HBoxContainer:
 	slider.add_theme_stylebox_override("grabber_area", fill)
 	slider.add_theme_stylebox_override("grabber_area_highlight", fill)
 	var apply := func(v: float) -> void:
-		Profile.sfx_volume = clampf(v, 0.0, 1.0)
+		var level := clampf(v, 0.0, 1.0)
+		if kind == "music":
+			Profile.music_volume = level
+		else:
+			Profile.sfx_volume = level
 		Profile.save()
 		Sfx.apply_volume()
 		Sfx.unlock()
-		readout.text = "%d%%" % int(round(Profile.sfx_volume * 100.0))
-		slider.set_value_no_signal(Profile.sfx_volume)
-		if Profile.sfx_volume > 0.01:
+		readout.text = "%d%%" % int(round(level * 100.0))
+		slider.set_value_no_signal(level)
+		if kind != "music" and level > 0.01:
 			Sfx.play("ui")
-	down.pressed.connect(func() -> void: apply.call(Profile.sfx_volume - 0.05))
-	up.pressed.connect(func() -> void: apply.call(Profile.sfx_volume + 0.05))
+	var current := Profile.music_volume if kind == "music" else Profile.sfx_volume
+	down.pressed.connect(func() -> void:
+		var now := Profile.music_volume if kind == "music" else Profile.sfx_volume
+		apply.call(now - 0.05)
+	)
+	up.pressed.connect(func() -> void:
+		var now := Profile.music_volume if kind == "music" else Profile.sfx_volume
+		apply.call(now + 0.05)
+	)
 	slider.value_changed.connect(func(v: float) -> void: apply.call(v))
-	readout.text = "%d%%" % int(round(Profile.sfx_volume * 100.0))
-	slider.set_value_no_signal(Profile.sfx_volume)
+	readout.text = "%d%%" % int(round(current * 100.0))
+	slider.set_value_no_signal(current)
 	row.add_child(down)
 	row.add_child(slider)
 	row.add_child(readout)

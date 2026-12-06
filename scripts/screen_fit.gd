@@ -9,6 +9,9 @@ var aspect := 720.0 / 1280.0
 var landscape := false
 
 var _last_logical := Vector2i.ZERO
+## 1280 on a monitor. 480 on a tall phone, so the device resolution only
+## changes how many pixels that layout gets.
+static var design_w := 1280.0
 
 
 func _ready() -> void:
@@ -33,6 +36,7 @@ func _on_size_changed() -> void:
 	aspect = float(win.x) / float(win.y)
 	landscape = win.x >= win.y
 	var logical := content_base(win)
+	design_w = 480.0 if _phone(win) else 1280.0
 	var root := get_tree().root
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
@@ -116,13 +120,18 @@ func _known(key: String) -> bool:
 
 
 static func ui_scale(window: Vector2i) -> float:
-	# 1 at 1280 wide. Phones stay 1:1 so text does not collapse.
+	# 1 at 1280 wide. A tall phone is scaled from a 480-wide layout instead.
+	if _phone(window):
+		return maxf(float(window.x) / 480.0, 0.05)
 	if window.x < 960:
 		return 1.0
 	return maxf(float(window.x) / 1280.0, 0.05)
 
 
 static func content_base(window: Vector2i) -> Vector2i:
+	if _phone(window):
+		var logical_h := maxi(int(round(480.0 * float(window.y) / float(window.x))), 1)
+		return Vector2i(480, logical_h)
 	var scale := ui_scale(window)
 	if window.x < 960:
 		return window
@@ -130,10 +139,13 @@ static func content_base(window: Vector2i) -> Vector2i:
 	return Vector2i(1280, logical_h)
 
 
+static func _phone(window: Vector2i) -> bool:
+	# A high-resolution portrait screen. Short phones stay 1:1.
+	return window.y > int(float(window.x) * 1.15) and window.x >= 500
+
+
 static func px(view_w: float, design_px: float) -> float:
-	# Design pixels at a 1280-wide canvas. If the live view is the raw
-	# window instead, this grows the art with that resolution.
-	return design_px * maxf(view_w, 1.0) / 1280.0
+	return design_px * maxf(view_w, 1.0) / maxf(design_w, 1.0)
 
 
 static func ship_radius(view: Vector2) -> float:

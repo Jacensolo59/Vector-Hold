@@ -6,7 +6,7 @@ const Formulas = preload("res://scripts/formulas.gd")
 const UIKit = preload("res://scripts/ui_kit.gd")
 const FieldView = preload("res://scripts/field_view.gd")
 const Glyph = preload("res://scripts/weapon_glyph.gd")
-const ShipBadge = preload("res://scripts/ship_badge.gd")
+const Combos = preload("res://scripts/combos.gd")
 const Shapes = preload("res://scripts/shapes.gd")
 
 signal leave(retry: bool)
@@ -16,10 +16,18 @@ var match_level: int = 1
 var xp: float = 0.0
 var hull: float = 100.0
 var hull_max: float = 100.0
+var _regen_t: float = 0.0
 var kills: int = 0
+var _dmg_by: Dictionary = {}
+var _kill_by: Dictionary = {}
+var hull_lost: float = 0.0
+var _low_round: int = 0
 var gold_run: float = 0.0
 var overclock: int = 0
 var owned: Dictionary = {"rail": true}
+var combos: Dictionary = {}
+var _skewer_ids: Array = []
+var _cracked_id: int = -1
 var ranks: Dictionary = {}
 var alive: bool = true
 var menu_hold: bool = false
@@ -55,6 +63,9 @@ var _between: bool = false
 var _between_t: float = 0.0
 var _acc: float = 0.0
 var _next_id: int = 1
+var _alive: int = 0
+var _sim_t: float = 0.0
+var _view_key := Vector4.ZERO
 var _rail_cd: float = 0.15
 var _missile_cd: float = 0.6
 var _tesla_cd: float = 0.3
@@ -68,7 +79,11 @@ var _field
 var _hud: PanelContainer
 var _pause_btn: Button
 var _tray: PanelContainer
-var _tray_row: HBoxContainer
+var _tray_row: GridContainer
+var _tray_toggle: Button
+var _card: PanelContainer
+var _stat_label: Label
+var _inspect := ""
 var _chrome: float = -1.0
 var _haste: float = 1.0
 var _view_cam: Dictionary = {}
@@ -103,6 +118,7 @@ class Enemy:
 	var gold: float
 	var xp: float
 	var stun: float
+	var stun_lock: float
 	var shoot_cd: float
 	var flash: float
 	var shred: float
@@ -117,6 +133,12 @@ class Enemy:
 	var armed: bool = false
 	var guard: float = 0.0
 	var fuse: float = 0.0
+	var vx: float = 0.0
+	var host_id: int = -1
+	var screen: Vector2 = Vector2.ZERO
+	var screen_r: float = 0.0
+	var num_at: float = -10.0
+	var brand: float = 0.0
 
 
 class Shot:
@@ -137,6 +159,11 @@ class Shot:
 	var life: float
 	var aoe: float
 	var scale: float = 1.0
+	var cruise: float = 0.0
+	var los: float = 0.0
+	var has_los: bool = false
+	var trail: Array = []
+	var wing: bool = false
 
 
 class DroneUnit:
@@ -203,23 +230,37 @@ func _process(delta: float) -> void:
 		_open_upgrade()
 
 
+func _regen_hull(dt: float) -> void:
+	if hull >= hull_max:
+		_regen_t = 0.0
+		return
+	_regen_t += dt
+	var every := float(Balance.getv("player.regen_every"))
+	if every <= 0.0:
+		return
+	var amount := float(Balance.getv("player.regen"))
+	while _regen_t >= every and hull < hull_max:
+		_regen_t -= every
+		hull = minf(hull_max, hull + amount)
+
+
 func player_pos() -> Vector2:
 	return Vector2(float(Balance.getv("player.x")), float(Balance.getv("player.y")))
 
 
 func hull_max_now() -> float:
 	var base := Formulas.linear_level(float(Balance.getv("player.hull")), float(Balance.getv("player.hull_per_level")), match_level)
-	return base + float(Balance.getv("player.hull_per_act")) * float(maxi(Profile.act_level - 1, 0))
+	return base + float(Balance.getv("player.hull_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_hull() + Profile.ship_hull()
 
 
 func defense_now() -> float:
 	var base := Formulas.linear_level(float(Balance.getv("player.defense")), float(Balance.getv("player.defense_per_level")), match_level)
-	return base + float(Balance.getv("player.defense_per_act")) * float(maxi(Profile.act_level - 1, 0))
+	return base + float(Balance.getv("player.defense_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_defense() + Profile.ship_armor()
 
 
 func flame_reach() -> float:
 	return Formulas.flame_range(
-		float(Balance.getv("flame.range")),
+		float(Balance.getv("flame.range")) + Profile.flame_research(),
 		float(Balance.getv("flame.range_per")),
 		rank("flame_range"),
 		float(Balance.getv("flame.range_cap"))
@@ -299,6 +340,7 @@ func spawn_enemy(kind: String, at: Vector2 = Vector2(-1, -1), power: float = 1.0
 		e.gold *= float(Balance.getv("enemy.mark_pay"))
 		e.xp *= float(Balance.getv("enemy.mark_pay"))
 	enemies.append(e)
+	_alive += 1
 
 
 func _approach_span() -> Vector2:
@@ -350,6 +392,8 @@ func _start_round(reset_banner: bool) -> void:
 		else:
 			banner = "ROUND %d" % round_num
 		banner_life = 1.6
+	if _low_round == 0 and round_num >= 8 and hull_max > 1.0 and hull / hull_max <= 0.15:
+		_low_round = round_num
 	Profile.note_round(round_num)
 
 
@@ -406,6 +450,7 @@ func _simulate(dt: float) -> void:
 	_refresh_view()
 	banner_life = maxf(0.0, banner_life - dt)
 	intro_life = maxf(0.0, intro_life - dt)
+	_regen_hull(dt)
 	muzzle_life = maxf(0.0, muzzle_life - dt)
 	shake = move_toward(shake, 0.0, dt * 36.0)
 	if _between:
@@ -422,12 +467,14 @@ func _simulate(dt: float) -> void:
 			_spawn_cd = interval
 	_index_enemies()
 	_haste = 1.0 + float(Balance.getv("utility.overclock_pct")) * float(overclock)
+	_sim_t += dt
 	_weapons(dt)
+	_cache_screens()
 	_projectiles(dt)
 	_drones(dt)
 	_enemies(dt)
 	_tick_fuses(dt)
-	_separate()
+	_separate(dt)
 	_fx(dt)
 	_keep_enemies()
 	_keep_shots()
@@ -439,11 +486,7 @@ func _simulate(dt: float) -> void:
 
 
 func _living() -> int:
-	var n := 0
-	for e in enemies:
-		if not e.gone:
-			n += 1
-	return n
+	return _alive
 
 
 func _weapons(dt: float) -> void:
@@ -451,7 +494,10 @@ func _weapons(dt: float) -> void:
 	if _rail_cd <= 0.0 and _try_rail():
 		_rail_cd = _shot_interval("rail.rate", "rail.rate_per_level")
 	if owned.get("missile", false):
-		_missile_cd -= dt
+		var step := dt
+		if has_combo("painted") and _any_in_flame():
+			step *= float(Balance.getv("combos.painted_rate"))
+		_missile_cd -= step
 		if _missile_cd <= 0.0 and _try_missile():
 			var reload := Formulas.reload_time(float(Balance.getv("missile.reload")), float(Balance.getv("upgrades.missile_reload_sec")), rank("missile_reload"), float(Balance.getv("missile.reload_min")))
 			_missile_cd = reload / _haste
@@ -465,48 +511,29 @@ func _weapons(dt: float) -> void:
 
 func _try_rail() -> bool:
 	var reach := _reach("rail.range")
-	var target := _threat_target(reach)
+	var target := _aim_at(Profile.aim_for("rail"), _player, reach)
 	if target == null:
 		return false
 	var muzzle := _rail_origin()
-	var speed := float(Balance.getv("rail.speed"))
-	var aim_at := _lead_point(target, muzzle, speed)
+	var speed := float(Balance.getv("rail.speed")) * Profile.rail_speed_mult()
+	var aim_at := _lead_point(target, muzzle, speed, Profile.rail_lead())
 	var aim_world := aim_at - muzzle
 	if aim_world.length_squared() < 1.0:
 		aim_world = Vector2(0, -1)
-	var count := Formulas.spread_shots(rank("rail_spread"), int(Balance.getv("upgrades.rail_spread_per")), int(Balance.getv("upgrades.rail_spread_cap")))
-	var arc := float(Balance.getv("upgrades.rail_spread_arc"))
-	var fired := false
-	var tracker := 0
-	var tracker_t := 2.0
-	for i in count:
-		var t := 0.0 if count == 1 else (float(i) / float(count - 1) - 0.5)
-		if absf(t) < tracker_t:
-			tracker_t = absf(t)
-			tracker = i
-	for i in count:
-		var t := 0.0 if count == 1 else (float(i) / float(count - 1) - 0.5)
-		# Cone is measured on screen around the lead shot, and kept narrow.
-		var ang := _screen_cone(aim_world, t * arc)
-		if sin(ang) >= -0.05:
-			continue
-		var shot := Shot.new()
-		shot.kind = "rail"
-		shot.x = muzzle.x
-		shot.y = muzzle.y
-		shot.ang = ang
-		shot.speed = speed
-		shot.max_range = reach
-		shot.dmg = _damage("rail", "upgrades.rail_damage_pct")
-		shot.pierce = rank("rail_pierce")
-		shot.hit_ids = []
-		shot.target_id = target.id if i == tracker else -1
-		shots.append(shot)
-		fired = true
-	if fired:
-		Sfx.play("rail")
-		muzzle_life = 0.1
-	return fired
+	var shot := Shot.new()
+	shot.kind = "rail"
+	shot.x = muzzle.x
+	shot.y = muzzle.y
+	shot.ang = aim_world.angle()
+	shot.speed = speed
+	shot.max_range = reach
+	shot.dmg = _damage("rail", "upgrades.rail_damage_pct")
+	shot.pierce = rank("rail_pierce")
+	shot.hit_ids = []
+	shots.append(shot)
+	Sfx.play("rail")
+	muzzle_life = 0.1
+	return true
 
 
 func _rail_origin() -> Vector2:
@@ -520,37 +547,33 @@ func _rail_origin() -> Vector2:
 	return _player + Vector2(0.0, -ahead / sy)
 
 
-func _screen_cone(aim_world: Vector2, offset: float) -> float:
-	var sx := float(_view_cam.get("scale_x", 1.0))
-	var sy := float(_view_cam.get("scale_y", 1.0))
-	if sx < 0.0001 or sy < 0.0001 or absf(offset) < 0.00001:
-		return aim_world.angle()
-	var screen := Vector2(aim_world.x * sx, aim_world.y * sy)
-	if screen.length_squared() < 0.0001:
-		screen = Vector2(0, -1)
-	var turned := screen.rotated(offset)
-	return Vector2(turned.x / sx, turned.y / sy).angle()
-
-
 func _try_missile() -> bool:
-	var reach := _reach("missile.range")
-	var target := _strongest(reach)
+	var reach := _missile_reach()
+	var target := _aim_at(Profile.aim_for("missile"), _player, reach)
 	if target == null:
 		return false
-	var origin := _player
-	var shot := Shot.new()
-	shot.kind = "missile"
-	shot.x = origin.x
-	shot.y = origin.y - 18.0
-	shot.ang = (Vector2(target.x, target.y) - origin).angle()
-	shot.speed = float(Balance.getv("missile.speed"))
-	shot.max_range = reach
-	shot.dmg = _damage("missile")
-	shot.target_id = target.id
-	shot.can_split = rank("missile_split") > 0
-	shot.split_rank = rank("missile_split")
-	shot.aoe = float(Balance.getv("missile.aoe")) * pow(1.0 + float(Balance.getv("upgrades.missile_aoe_pct")), float(rank("missile_aoe")))
-	shots.append(shot)
+	var count := Profile.missile_count()
+	var speed := Profile.missile_speed()
+	var dmg := _damage("missile")
+	var aoe := float(Balance.getv("missile.aoe")) * pow(1.0 + float(Balance.getv("upgrades.missile_aoe_pct")), float(rank("missile_aoe")))
+	for i in count:
+		var shot := Shot.new()
+		var slot := 0.5 if count <= 1 else float(i) / float(count - 1)
+		var lateral := lerpf(-42.0, 42.0, slot) if count > 1 else 0.0
+		var origin := _player + Vector2(lateral, -18.0)
+		shot.kind = "missile"
+		shot.x = origin.x
+		shot.y = origin.y
+		shot.ang = (_lead_point(target, origin, speed) - origin).angle()
+		shot.speed = speed
+		shot.max_range = reach
+		shot.dmg = dmg
+		shot.target_id = target.id
+		shot.can_split = rank("missile_split") > 0
+		shot.split_rank = rank("missile_split")
+		shot.aoe = aoe
+		shot.trail = []
+		shots.append(shot)
 	Sfx.play("missile")
 	muzzle_life = 0.1
 	return true
@@ -558,7 +581,7 @@ func _try_missile() -> bool:
 
 func _try_tesla() -> bool:
 	var reach := _reach("tesla.range")
-	var first := _threat_target(reach)
+	var first := _aim_at(Profile.aim_for("tesla"), _player, reach)
 	if first == null:
 		return false
 	var limit := Formulas.count_with_rank(int(Balance.getv("tesla.bounces")), int(Balance.getv("upgrades.tesla_targets_per")), rank("tesla_targets"))
@@ -583,13 +606,22 @@ func _try_tesla() -> bool:
 	var pts: Array = [_player]
 	for i in chain.size():
 		var e: Enemy = chain[i]
-		e.stun = maxf(e.stun, Formulas.stun_duration(float(Balance.getv("tesla.stun")), float(Balance.getv("tesla.stun_falloff")), i, float(Balance.getv("tesla.stun_min"))))
+		_apply_stun(e, Formulas.stun_duration(Profile.tesla_stun(), float(Balance.getv("tesla.stun_falloff")), i, float(Balance.getv("tesla.stun_min"))))
 		deal(e, dmg, 0.0, "tesla")
+		if has_combo("hot") and _in_flame(e):
+			deal(e, _damage("flame", "upgrades.flame_damage_pct"), 0.0, "flame")
 		pts.append(Vector2(e.x, e.y))
 	arcs.append({"pts": pts, "life": 0.14, "kind": "tesla"})
 	Sfx.play("tesla")
 	muzzle_life = 0.1
 	return true
+
+
+func _apply_stun(e: Enemy, seconds: float) -> void:
+	if seconds <= 0.0 or e.stun_lock > 0.0:
+		return
+	e.stun = maxf(e.stun, seconds)
+	e.stun_lock = float(Balance.getv("tesla.stun_gap"))
 
 
 func _laser(dt: float, haste: float) -> void:
@@ -602,7 +634,7 @@ func _laser(dt: float, haste: float) -> void:
 	if current == null or current.gone or not _in_front(current.y) or _player.distance_to(Vector2(current.x, current.y)) > reach:
 		_laser_switch -= dt
 		if _laser_switch <= 0.0:
-			var nxt := _threat_target(reach)
+			var nxt := _aim_at(Profile.aim_for("laser"), _player, reach)
 			_laser_id = nxt.id if nxt else -1
 			_laser_focus = 0.0
 			_laser_switch = float(Balance.getv("laser.retarget"))
@@ -612,10 +644,12 @@ func _laser(dt: float, haste: float) -> void:
 	laser_on = true
 	laser_end = Vector2(current.x, current.y)
 	_laser_focus += dt
-	var cap := float(Balance.getv("laser.shred_cap"))
+	var cap := Profile.laser_shred()
 	current.shred = maxf(current.shred, minf(cap, _laser_focus / maxf(float(Balance.getv("laser.shred_time")), 0.05) * cap))
 	_laser_tick += dt
 	var interval := float(Balance.getv("laser.tick")) * pow(float(Balance.getv("upgrades.laser_rate_factor")), float(rank("laser_rate"))) / haste
+	if has_combo("brand") and current.brand > 0.0:
+		interval *= 0.5
 	if _laser_tick < interval:
 		return
 	_laser_tick = 0.0
@@ -626,9 +660,14 @@ func _laser(dt: float, haste: float) -> void:
 	var extras := rank("laser_reflect")
 	if extras <= 0:
 		return
-	for other in _nearest_list(Vector2(current.x, current.y), extras, reach, current.id):
+	var picks := _relay_list(Vector2(current.x, current.y), extras, reach, current.id) if has_combo("relay") else _nearest_list(Vector2(current.x, current.y), extras, reach, current.id)
+	var mirrored := false
+	for other in picks:
 		laser_extra.append(Vector2(other.x, other.y))
 		deal(other, dmg * 0.5, 0.0, "laser")
+		if has_combo("mirror") and not mirrored:
+			mirrored = true
+			_drone_snap(other)
 
 
 func _flame(dt: float, haste: float) -> void:
@@ -662,8 +701,12 @@ func _flame(dt: float, haste: float) -> void:
 
 
 func _projectiles(dt: float) -> void:
-	var snapshot: Array = shots.duplicate()
-	for shot in snapshot:
+	# New shots spawned this step (split missiles) wait until the next step.
+	var end := shots.size()
+	var i := 0
+	while i < end:
+		var shot: Shot = shots[i]
+		i += 1
 		if shot.life < 0.0:
 			continue
 		if shot.kind == "rail":
@@ -673,12 +716,7 @@ func _projectiles(dt: float) -> void:
 
 
 func _step_rail(shot: Shot, dt: float) -> void:
-	if shot.target_id >= 0:
-		var target := _by_id(shot.target_id)
-		if target != null and not target.gone:
-			var aim := _lead_point(target, Vector2(shot.x, shot.y), shot.speed) - Vector2(shot.x, shot.y)
-			if aim.length_squared() > 4.0:
-				shot.ang = rotate_toward(shot.ang, aim.angle(), 2.6 * dt)
+	# Straight line. The aim was already led when the round left the muzzle.
 	var prev := _advance(shot, dt)
 	var expired := shot.traveled > shot.max_range or not _in_front(shot.y)
 	var a := _project(prev)
@@ -693,6 +731,12 @@ func _step_rail(shot: Shot, dt: float) -> void:
 		shot.hit_ids.append(e.id)
 		var hit := shot.dmg * mul
 		deal(e, hit, Profile.rail_pen(), "rail")
+		if has_combo("brand"):
+			e.brand = float(Balance.getv("combos.brand_time"))
+		if has_combo("cracked"):
+			_cracked_id = e.id
+		if has_combo("skewer") and shot.hits > 1:
+			_skewer_ids = shot.hit_ids.duplicate()
 		_static_jump(e, hit, shot.hit_ids)
 		if shot.hits > shot.pierce:
 			shot.life = -1.0
@@ -723,51 +767,166 @@ func _static_jump(from: Enemy, raw: float, already: Array) -> void:
 	for e in pool:
 		var ship: Enemy = e
 		arcs.append({"pts": [origin, Vector2(ship.x, ship.y)], "life": 0.14, "kind": "static"})
+		if has_combo("live"):
+			_apply_stun(ship, float(Balance.getv("combos.live_stun")))
 		deal(ship, raw * frac, Profile.rail_pen(), "rail")
 	Sfx.play("tesla")
 
 
-func _enemy_vel(e: Enemy) -> Vector2:
-	var margin := 56.0
-	var desired := clampf(e.lane + sin(e.wobble) * e.sway, margin, _width - margin)
-	var delta := desired - e.x
-	var vx := cos(e.wobble) * e.sway * 0.7
-	if absf(delta) > 1.0:
-		vx = signf(delta) * e.side
-	var vy := e.forward
-	if e.weapon_range > 1.0 and (_player.y - e.y) <= e.weapon_range:
-		vy = 0.0
-		vx *= 0.35
-	return Vector2(vx, vy)
-
-
-func _lead_point(e: Enemy, from: Vector2, speed: float) -> Vector2:
+func _lead_point(e: Enemy, from: Vector2, speed: float, limit: float = 1.6) -> Vector2:
 	var pos := Vector2(e.x, e.y)
-	var vel := _enemy_vel(e)
 	var t := from.distance_to(pos) / maxf(speed, 1.0)
-	for _i in 2:
-		t = from.distance_to(pos + vel * t) / maxf(speed, 1.0)
-	t = clampf(t, 0.0, 1.6)
-	return pos + vel * t
+	for _i in 3:
+		t = from.distance_to(_predict_enemy(e, t)) / maxf(speed, 1.0)
+	t = clampf(t, 0.0, limit)
+	return _predict_enemy(e, t)
+
+
+func _predict_enemy(e: Enemy, t: float) -> Vector2:
+	var x := e.x
+	var y := e.y
+	var wobble := e.wobble
+	var margin := 40.0
+	var holding := e.weapon_range > 1.0 and (_player.y - y) <= e.weapon_range
+	var rate := 0.35 if holding else 1.0
+	var steps := mini(maxi(int(ceil(t / 0.05)), 1), 32)
+	var step_dt := t / float(steps)
+	for _i in steps:
+		wobble += step_dt * 0.7 * rate
+		var desired := clampf(e.lane + sin(wobble) * e.sway, margin, _width - margin)
+		var delta := desired - x
+		var step := e.side * step_dt
+		if absf(delta) <= step:
+			x = desired
+		else:
+			x += signf(delta) * step
+		x = clampf(x, margin, _width - margin)
+		if holding:
+			continue
+		y += e.forward * step_dt
+		if e.weapon_range > 1.0 and (_player.y - y) <= e.weapon_range:
+			holding = true
+			rate = 0.35
+	return Vector2(x, y)
 
 
 func _step_missile(shot: Shot, dt: float) -> void:
-	var target := _by_id(shot.target_id)
-	if target and not target.gone:
-		var desired := (Vector2(target.x, target.y) - Vector2(shot.x, shot.y)).angle()
-		shot.ang = rotate_toward(shot.ang, desired, float(Balance.getv("missile.turn")) * dt)
+	if shot.cruise <= 0.0:
+		shot.cruise = shot.speed
+	# The field is much taller than it is wide, so the same world speed
+	# looks several times faster when a shot cuts across the lane.
+	shot.speed = _paced_speed(shot.ang, shot.cruise)
+	var target := _missile_target(shot)
+	if target != null:
+		_guide_missile(shot, target, dt)
 	var prev := _advance(shot, dt)
+	_mark_trail(shot)
 	var pos := Vector2(shot.x, shot.y)
-	var a := _project(prev)
-	var b := _project(pos)
-	for e in enemies:
-		if e.gone:
-			continue
-		if _hits_segment(e, a, b):
-			_detonate(shot, e)
-			return
+	if target != null and _missile_reached(shot, target, prev, pos):
+		_detonate(shot, target)
+		return
+	if target == null:
+		var a := _project(prev)
+		var b := _project(pos)
+		for e in enemies:
+			if e.gone:
+				continue
+			if _hits_segment(e, a, b):
+				_detonate(shot, e)
+				return
 	if shot.traveled > shot.max_range or pos.y > _player.y + 20.0:
 		_detonate(shot, null)
+
+
+func _guide_missile(shot: Shot, target: Enemy, dt: float) -> void:
+	var pos := Vector2(shot.x, shot.y)
+	var los_vec := Vector2(target.x, target.y) - pos
+	if los_vec.length_squared() < 9.0:
+		return
+	var los := los_vec.angle()
+	var lead := (_lead_point(target, pos, shot.speed) - pos).angle()
+	var max_rate := maxf(float(Balance.getv("missile.turn")), 0.2)
+	var gain := float(Balance.getv("missile.nav"))
+	var los_rate := 0.0
+	if shot.has_los:
+		los_rate = clampf(angle_difference(shot.los, los) / maxf(dt, 0.0001), -14.0, 14.0)
+	shot.los = los
+	shot.has_los = true
+	# Pursuit puts the nose on the intercept. Navigation adds turn while the ship slides.
+	var pursuit := clampf(angle_difference(shot.ang, lead) * 8.0, -max_rate, max_rate)
+	var nav := clampf(gain * los_rate, -max_rate, max_rate)
+	shot.ang += clampf(pursuit + nav, -max_rate, max_rate) * dt
+
+
+func _paced_speed(ang: float, cruise: float) -> float:
+	var sx := float(_view_cam.get("scale_x", 1.0))
+	var sy := float(_view_cam.get("scale_y", 1.0))
+	if sx < 0.0001 or sy < 0.0001:
+		return cruise
+	var across := absf(cos(ang)) * sx
+	var along := absf(sin(ang)) * sy
+	var stretch := sqrt(across * across + along * along)
+	return cruise * sy / maxf(stretch, 0.0001)
+
+
+func _mark_trail(shot: Shot) -> void:
+	if shot.trail == null:
+		shot.trail = []
+	shot.trail.append(Vector2(shot.x, shot.y))
+	if shot.trail.size() > 10:
+		shot.trail.pop_front()
+
+
+func _missile_target(shot: Shot) -> Enemy:
+	var target := _by_id(shot.target_id)
+	if target != null and not target.gone and _in_front(target.y):
+		return target
+	var reach := maxf(80.0, shot.max_range - shot.traveled)
+	target = _aim_at(Profile.aim_for("missile"), Vector2(shot.x, shot.y), reach)
+	shot.target_id = target.id if target != null else -1
+	return target
+
+
+func _missile_reached(shot: Shot, target: Enemy, prev: Vector2, pos: Vector2) -> bool:
+	if _hits_segment(target, _project(prev), _project(pos)):
+		return true
+	return pos.distance_to(Vector2(target.x, target.y)) <= 42.0
+
+
+func _spawn_child(shot: Shot, direct: Enemy, extra: int, dmg: float, radius: float, kind: String, forced: Array = []) -> void:
+	var reach := shot.max_range if kind == "drone_missile" else _missile_reach()
+	var origin := Vector2(shot.x, shot.y)
+	var avoid := direct.id if direct != null else -1
+	var pool: Array = forced
+	if pool.is_empty():
+		pool = _nearest_list(origin, extra, reach, avoid)
+		if pool.is_empty():
+			var fallback := _nearest(origin, reach)
+			if fallback != null:
+				pool.append(fallback)
+	for i in extra:
+		var child := Shot.new()
+		child.kind = kind
+		child.x = origin.x
+		child.y = origin.y
+		var tgt: Enemy = pool[i % pool.size()] if not pool.is_empty() else null
+		if tgt != null:
+			child.target_id = tgt.id
+			child.ang = (Vector2(tgt.x, tgt.y) - origin).angle() + randf_range(-0.2, 0.2)
+		else:
+			child.ang = -PI * 0.5 + randf_range(-0.35, 0.35)
+		if sin(child.ang) >= -0.05:
+			child.ang = -PI * 0.5 + randf_range(-0.4, 0.4)
+		child.cruise = shot.cruise if shot.cruise > 0.0 else Profile.missile_speed()
+		child.speed = child.cruise
+		child.max_range = reach
+		child.dmg = dmg
+		child.can_split = false
+		child.wing = false
+		child.scale = 0.72
+		child.aoe = radius
+		child.trail = []
+		shots.append(child)
 
 
 func _detonate(shot: Shot, direct: Enemy) -> void:
@@ -778,9 +937,13 @@ func _detonate(shot: Shot, direct: Enemy) -> void:
 		if direct:
 			deal(direct, shot.dmg, 0.0, "drone")
 		shocks.append({"x": shot.x, "y": shot.y, "r": 36.0, "life": 0.16, "max": 0.16})
+		if shot.wing:
+			_spawn_child(shot, direct, 1, shot.dmg * 0.5, 36.0, "drone_missile")
 		return
 	var radius := shot.aoe if shot.aoe > 1.0 else float(Balance.getv("missile.aoe"))
 	var edge := Profile.missile_edge()
+	var wash := has_combo("wash") and _point_in_flame(Vector2(shot.x, shot.y))
+	var skewer_hit := direct != null and _skewer_ids.has(direct.id)
 	for e in enemies:
 		if e.gone or not _in_front(e.y):
 			continue
@@ -788,38 +951,28 @@ func _detonate(shot: Shot, direct: Enemy) -> void:
 		if dist > radius:
 			continue
 		var mul := lerpf(1.0, edge, dist / maxf(radius, 1.0))
+		if wash and _in_flame(e):
+			mul = 1.0
+		if e.id == _cracked_id:
+			mul = 1.0
+		if skewer_hit and direct != null and e.id == direct.id:
+			mul = 1.0
 		deal(e, shot.dmg * mul, 0.0, "missile")
 	shocks.append({"x": shot.x, "y": shot.y, "r": radius, "life": 0.28, "max": 0.28})
+	_cracked_id = -1
 	if shot.can_split and shot.split_rank > 0:
 		var extra := int(Balance.getv("upgrades.missile_split_per")) * shot.split_rank
-		var reach := _reach("missile.range")
-		var origin := Vector2(shot.x, shot.y)
-		var avoid := direct.id if direct != null else -1
-		var pool: Array = _nearest_list(origin, extra, reach, avoid)
-		if pool.is_empty():
-			var fallback := _nearest(origin, reach)
-			if fallback != null:
-				pool.append(fallback)
-		for i in extra:
-			var child := Shot.new()
-			child.kind = "missile"
-			child.x = origin.x
-			child.y = origin.y
-			var tgt: Enemy = pool[i % pool.size()] if not pool.is_empty() else null
-			if tgt != null:
-				child.target_id = tgt.id
-				child.ang = (Vector2(tgt.x, tgt.y) - origin).angle() + randf_range(-0.2, 0.2)
-			else:
-				child.ang = -PI * 0.5 + randf_range(-0.35, 0.35)
-			if sin(child.ang) >= -0.05:
-				child.ang = -PI * 0.5 + randf_range(-0.4, 0.4)
-			child.speed = float(Balance.getv("missile.split_speed"))
-			child.max_range = reach
-			child.dmg = shot.dmg * float(Balance.getv("upgrades.missile_split_mul"))
-			child.can_split = false
-			child.scale = 0.72
-			child.aoe = radius * 0.75
-			shots.append(child)
+		var forced: Array = []
+		if skewer_hit and direct != null:
+			for id in _skewer_ids:
+				if int(id) == direct.id:
+					continue
+				var ship := _by_id(int(id))
+				if ship != null and not ship.gone:
+					forced.append(ship)
+		_spawn_child(shot, direct, extra, shot.dmg * float(Balance.getv("upgrades.missile_split_mul")), radius * 0.75, "missile", forced)
+	if skewer_hit:
+		_skewer_ids = []
 
 
 func _drones(dt: float) -> void:
@@ -830,7 +983,7 @@ func _drones(dt: float) -> void:
 	while drones.size() < want:
 		var unit := DroneUnit.new()
 		unit.angle = TAU * float(drones.size()) / float(maxi(want, 1))
-		unit.hp_max = float(Balance.getv("drone.hp"))
+		unit.hp_max = Profile.drone_hull()
 		unit.hp = unit.hp_max
 		unit.shoot_cd = 0.15 * float(drones.size())
 		unit.missile_cd = 0.8
@@ -844,7 +997,7 @@ func _drones(dt: float) -> void:
 	var attack := minf(float(Balance.getv("drone.range")), detect)
 	var fly := float(Balance.getv("drone.speed"))
 	var orbit := float(Balance.getv("drone.orbit"))
-	var defense := float(Balance.getv("drone.defense"))
+	var defense := Profile.drone_defense()
 	for unit in drones:
 		if index >= want:
 			break
@@ -853,7 +1006,7 @@ func _drones(dt: float) -> void:
 			unit.respawn -= dt
 			if unit.respawn <= 0.0:
 				unit.alive = true
-				unit.hp_max = float(Balance.getv("drone.hp"))
+				unit.hp_max = Profile.drone_hull()
 				unit.hp = unit.hp_max
 				unit.x = _player.x
 				unit.y = _player.y - 80.0
@@ -863,27 +1016,35 @@ func _drones(dt: float) -> void:
 		unit.lane = _drone_lane(index - 1, want)
 		unit.angle += dt * orbit
 		var pos := Vector2(unit.x, unit.y)
-		var prey := _drone_target(pos, unit.lane, detect)
-		if prey != null:
-			var enemy_at := Vector2(prey.x, prey.y)
-			var gap := pos.distance_to(enemy_at)
-			if gap > attack:
-				pos += (enemy_at - pos).limit_length(fly * dt)
-			else:
-				var hold := enemy_at + (pos - enemy_at).limit_length(attack * 0.85)
-				pos += (hold - pos).limit_length(fly * 0.55 * dt)
-		else:
-			var dest := Vector2(_player.x + cos(unit.angle) * 160.0, _player.y - 300.0 + sin(unit.angle * 1.7) * 90.0)
+		var escort: bool = has_combo("escort") and bool(owned.get("flame", false))
+		if escort:
+			var dest := _escort_point(index - 1, want)
 			pos += (dest - pos).limit_length(fly * dt)
+		else:
+			var prey := _aim_at(Profile.aim_for("drone"), pos, detect, true)
+			if prey != null:
+				# Stay down-lane of the target so it remains in front of the nose.
+				# As the ship advances, this point advances with it and the drone falls back.
+				var standoff := attack * 0.72
+				var slide := (unit.lane - _width * 0.5) * 0.12
+				var hold := Vector2(clampf(prey.x + slide, 36.0, _width - 36.0), prey.y + standoff)
+				pos += (hold - pos).limit_length(fly * dt)
+			else:
+				var orbit_at := Vector2(_player.x + cos(unit.angle) * 160.0, _player.y - 300.0 + sin(unit.angle * 1.7) * 90.0)
+				pos += (orbit_at - pos).limit_length(fly * dt)
 		pos.x = clampf(pos.x, 36.0, _width - 36.0)
 		pos.y = clampf(pos.y, 48.0, _player.y - 36.0)
 		unit.x = pos.x
 		unit.y = pos.y
 		var drone_at := _project(pos)
+		var body := 8.0 * ScreenFit.px(_view_w, 1.0)
 		for e in enemies:
 			if e.gone:
 				continue
-			if _hits_point(e, drone_at):
+			var reach := e.screen_r * 1.6 + body
+			if drone_at.distance_squared_to(e.screen) > reach * reach:
+				continue
+			if Shapes.circle_hits(e.kind, e.screen, e.screen_r, drone_at, body):
 				unit.hp -= Formulas.mitigate(e.attack, defense, 0.0) * dt
 				unit.flash = 0.08
 		if unit.hp <= 0.0:
@@ -892,7 +1053,7 @@ func _drones(dt: float) -> void:
 			continue
 		unit.shoot_cd -= dt
 		if unit.shoot_cd <= 0.0:
-			var tgt := _drone_shot(pos, attack, detect)
+			var tgt := _flame_target(pos, attack) if escort else _aim_at(Profile.aim_for("drone"), pos, detect, true, attack)
 			if tgt:
 				unit.shoot_cd = shoot_every
 				deal(tgt, _damage("drone", "upgrades.drone_damage_pct"), 0.0, "drone")
@@ -904,7 +1065,7 @@ func _drones(dt: float) -> void:
 		unit.missile_cd -= dt
 		if unit.missile_cd > 0.0:
 			continue
-		var tgt2 := _drone_shot(pos, attack, detect)
+		var tgt2 := _flame_target(pos, attack) if escort else _aim_at(Profile.aim_for("drone"), pos, detect, true, attack)
 		if tgt2 == null:
 			continue
 		unit.missile_cd = float(Balance.getv("drone.missile_reload"))
@@ -917,9 +1078,12 @@ func _drones(dt: float) -> void:
 			shot.y = unit.y
 			shot.ang = (Vector2(tgt2.x, tgt2.y) - pos).angle() + randf_range(-0.25, 0.25)
 			shot.speed = float(Balance.getv("missile.speed")) * 0.75
+			shot.cruise = shot.speed
 			shot.max_range = attack
 			shot.dmg = missile_dmg
 			shot.target_id = tgt2.id
+			shot.trail = []
+			shot.wing = has_combo("wing")
 			shots.append(shot)
 
 
@@ -930,34 +1094,6 @@ func _drone_lane(index: int, count: int) -> float:
 	return lerpf(margin, _width - margin, float(index) / float(count - 1))
 
 
-func _drone_target(origin: Vector2, lane: float, detect: float) -> Enemy:
-	var best: Enemy = null
-	var best_score := 0.0
-	var found := false
-	for e in enemies:
-		if not _drone_sees(e, origin, detect):
-			continue
-		var score := origin.distance_to(Vector2(e.x, e.y)) + absf(e.x - lane) * 0.15
-		if not found or score < best_score:
-			found = true
-			best_score = score
-			best = e
-	return best
-
-
-func _drone_shot(origin: Vector2, attack: float, detect: float) -> Enemy:
-	var best: Enemy = null
-	var best_d := attack
-	for e in enemies:
-		if not _drone_sees(e, origin, detect):
-			continue
-		var dist := origin.distance_to(Vector2(e.x, e.y))
-		if dist <= best_d:
-			best_d = dist
-			best = e
-	return best
-
-
 func _enemies(dt: float) -> void:
 	var line_y := _player.y
 	var margin := 40.0
@@ -966,6 +1102,8 @@ func _enemies(dt: float) -> void:
 		if e.gone:
 			continue
 		e.flash = maxf(0.0, e.flash - dt)
+		e.brand = maxf(0.0, e.brand - dt)
+		e.stun_lock = maxf(0.0, e.stun_lock - dt)
 		if e.id != _laser_id:
 			e.shred = maxf(0.0, e.shred - dt * 0.4)
 		var stunned: bool = e.stun > 0.0
@@ -1000,7 +1138,8 @@ func _enemies(dt: float) -> void:
 
 
 func _step_mine(e: Enemy, dt: float, line_y: float, margin: float) -> void:
-	_weave(e, dt, _width, margin, 0.6)
+	# An armed mine should settle so the blast spot is readable.
+	_weave(e, dt, _width, margin, 0.2 if e.armed else 0.55)
 	if not e.armed:
 		e.y += e.forward * dt
 		if e.y >= line_y * float(Balance.getv("enemy.mine_arm")):
@@ -1014,19 +1153,53 @@ func _step_mine(e: Enemy, dt: float, line_y: float, margin: float) -> void:
 		var atk := e.attack
 		e.armed = false
 		e.gone = true
+		_alive -= 1
 		_mine_blast(atk, at)
 
 
 func _step_cross(e: Enemy, dt: float, line_y: float) -> void:
-	var host := _heal_host(e.id)
+	var host := _locked_host(e)
 	if host == null:
-		e.y += e.forward * 0.25 * dt
+		e.y += e.forward * dt
+		_weave(e, dt, _width, 40.0, 0.45)
 	else:
-		e.x = move_toward(e.x, host.x, e.side * dt)
-		e.y = move_toward(e.y, host.y - 28.0, e.forward * dt)
-		host.hp = minf(host.hp_max, host.hp + host.hp_max * float(Balance.getv("enemy.cross_heal")) * dt)
+		var dest := Vector2(host.x, host.y - 36.0)
+		var pos := Vector2(e.x, e.y)
+		var dist := pos.distance_to(dest)
+		e.x = move_toward(e.x, dest.x, e.side * dt)
+		e.y = move_toward(e.y, dest.y, e.forward * dt)
+		e.vx = 0.0
+		# Healing starts once it is actually on the ship, not from across the field.
+		if dist <= 80.0:
+			host.hp = minf(host.hp_max, host.hp + host.hp_max * _cross_heal_frac(host) * dt)
+	e.x = clampf(e.x, 40.0, _width - 40.0)
 	if e.y >= line_y:
 		kill_enemy(e, "slip")
+
+
+func _locked_host(e: Enemy) -> Enemy:
+	var current := _by_id(e.host_id)
+	if current != null and not current.gone and current.kind != "cross" and current.kind != "mine":
+		var rival := _heal_host(e.id)
+		# Stay put unless another ship is clearly fuller. A damage tick should not yank it.
+		if rival == null or rival.id == current.id or rival.hp < current.hp * 1.35:
+			return current
+	var pick := _heal_host(e.id)
+	e.host_id = pick.id if pick != null else -1
+	return pick
+
+
+func _cross_heal_frac(host: Enemy) -> float:
+	var rate := float(Balance.getv("enemy.cross_heal"))
+	if host.kind != "hex":
+		return rate
+	# A full 6% of the boss refills it faster than an early gun can hurt it.
+	# The first boss gets a fraction of that rate. Later bosses climb back up.
+	var every := maxi(int(Balance.getv("boss.every")), 1)
+	var which := maxi(int(round_num) / every, 1)
+	var start := float(Balance.getv("enemy.cross_boss_heal"))
+	var step := float(Balance.getv("enemy.cross_boss_step"))
+	return rate * clampf(start + step * float(which - 1), 0.0, 1.0)
 
 
 func _heal_host(self_id: int) -> Enemy:
@@ -1069,14 +1242,22 @@ func _refresh_view() -> void:
 	var view := Vector2(1280, 720)
 	if _field != null and _field.size.x > 4.0 and _field.size.y > 4.0:
 		view = _field.size
-	_view_w = view.x
 	var world := Vector2(_width, float(Balance.getv("field.length")))
+	var key := Vector4(view.x, view.y, world.x, world.y)
+	if key == _view_key and not _hit_r.is_empty():
+		return
+	_view_key = key
+	_view_w = view.x
 	_view_cam = ScreenFit.fit_camera(view, world)
 	_hit_r.clear()
 
 
 func _project(world: Vector2) -> Vector2:
 	return ScreenFit.project(_view_cam, world)
+
+
+func _missile_reach() -> float:
+	return minf(Profile.missile_reach(), _max_range)
 
 
 func _reach(path: String) -> float:
@@ -1098,12 +1279,23 @@ func _advance(shot: Shot, dt: float) -> Vector2:
 	return prev
 
 
+func _cache_screens() -> void:
+	for e in enemies:
+		if e.gone:
+			continue
+		e.screen = _project(Vector2(e.x, e.y))
+		e.screen_r = _body_r(e)
+
+
 func _hits_segment(e: Enemy, a: Vector2, b: Vector2) -> bool:
-	return Shapes.segment_hits(e.kind, _project(Vector2(e.x, e.y)), _body_r(e), a, b)
-
-
-func _hits_point(e: Enemy, at: Vector2) -> bool:
-	return Shapes.point_hits(e.kind, _project(Vector2(e.x, e.y)), _body_r(e), at)
+	var center := e.screen
+	var rad := e.screen_r
+	if rad < 0.5:
+		center = _project(Vector2(e.x, e.y))
+		rad = _body_r(e)
+	if not Shapes.segment_hits("circle", center, rad * 1.6, a, b):
+		return false
+	return Shapes.segment_hits(e.kind, center, rad, a, b)
 
 
 func _index_enemies() -> void:
@@ -1132,40 +1324,53 @@ func _weave(e: Enemy, dt: float, width: float, margin: float, rate: float) -> vo
 	e.wobble += dt * 0.7 * rate
 	var desired := clampf(e.lane + sin(e.wobble) * e.sway, margin, width - margin)
 	var delta := desired - e.x
-	# Follow the lane, but never step past it. The old ±1 clamp times side
-	# speed jumped over the target and flipped direction every tick.
-	var step := e.side * dt
-	if absf(delta) <= step:
-		e.x = desired
-	else:
-		e.x += signf(delta) * step
-	e.x = clampf(e.x, margin, width - margin)
+	# Side speed is the cap. Closing speed eases off as the ship reaches the weave
+	# point, so it does not arrive at full speed and tick back the other way.
+	var want := clampf(delta * 3.5, -e.side, e.side)
+	e.vx = move_toward(e.vx, want, maxf(e.side, 40.0) * 2.5 * dt)
+	e.x += e.vx * dt
+	if e.x <= margin or e.x >= width - margin:
+		e.x = clampf(e.x, margin, width - margin)
+		e.vx = 0.0
 
 
-func _separate() -> void:
-	for i in enemies.size():
+func _separate(dt: float) -> void:
+	var margin := 40.0
+	var shove := {}
+	var count := enemies.size()
+	for i in count:
 		var a: Enemy = enemies[i]
-		if a.gone:
+		if a.gone or a.kind == "cross":
 			continue
-		for j in range(i + 1, enemies.size()):
+		for j in range(i + 1, count):
 			var b: Enemy = enemies[j]
-			if b.gone:
+			if b.gone or b.kind == "cross":
 				continue
-			if a.kind == "cross" or b.kind == "cross":
+			var dy := b.y - a.y
+			var min_d := (a.radius + b.radius) * 0.9
+			if absf(dy) >= min_d:
 				continue
-			var delta := Vector2(b.x - a.x, b.y - a.y)
-			var min_d := (a.radius + b.radius) * 0.85
-			if absf(delta.x) >= min_d or absf(delta.y) >= min_d:
+			var dx := b.x - a.x
+			if absf(dx) >= min_d:
 				continue
-			var dist := delta.length()
-			if dist > 0.01 and dist < min_d:
-				var overlap := min_d - dist
-				# A hard shove every tick rattled ships that were only grazing.
-				var push := delta / dist * minf(overlap * 0.22, 1.6)
-				a.x -= push.x
-				a.y -= push.y
-				b.x += push.x
-				b.y += push.y
+			var dist := Vector2(dx, dy).length()
+			if dist >= min_d or dist <= 0.01:
+				continue
+			var push := 1.0 if dx > 0.0 else -1.0
+			if absf(dx) < 1.0:
+				push = 1.0 if a.id < b.id else -1.0
+			# Slide the lanes apart. Do not kick Y, or a shooter steps out of range and walks back in.
+			var amount := minf(min_d - dist, 36.0) * dt * 0.85
+			shove[a.id] = float(shove.get(a.id, 0.0)) - push * amount
+			shove[b.id] = float(shove.get(b.id, 0.0)) + push * amount
+	if shove.is_empty():
+		return
+	for e in enemies:
+		if e.gone or not shove.has(e.id):
+			continue
+		var cap := maxf(e.side, 40.0) * dt * 0.65
+		var nudge := clampf(float(shove[e.id]), -cap, cap)
+		e.lane = clampf(e.lane + nudge, margin, _width - margin)
 
 
 func _fx(dt: float) -> void:
@@ -1188,6 +1393,7 @@ func _keep_enemies() -> void:
 			enemies[write] = e
 			write += 1
 	enemies.resize(write)
+	_alive = write
 
 
 func _keep_shots() -> void:
@@ -1221,10 +1427,21 @@ func deal(e: Enemy, raw: float, pen: float, cause: String) -> void:
 		var cond := rank("tesla_conductive")
 		if cond > 0:
 			raw *= 1.0 + float(Balance.getv("upgrades.tesla_conductive_pct")) * float(cond)
+	var crit := false
+	if cause == "rail" and randf() < Profile.rail_crit_chance():
+		raw *= Profile.rail_crit_mult()
+		crit = true
 	var dealt := Formulas.mitigate(raw, defense, pen)
 	e.hp -= dealt
+	if cause != "" and cause != "dev":
+		var bucket := "laser" if cause == "explode" else cause
+		_dmg_by[bucket] = float(_dmg_by.get(bucket, 0.0)) + dealt
 	e.flash = 0.1
-	_floater(e.x, e.y - e.radius, str(int(round(dealt))), UIKit.TEXT)
+	var spam := cause == "flame" or cause == "laser" or cause == "drone"
+	if not spam or _sim_t - e.num_at >= 0.22:
+		if spam:
+			e.num_at = _sim_t
+		_floater(e.x, e.y - e.radius, str(int(round(dealt))), UIKit.AMBER if crit else UIKit.TEXT)
 	if e.hp <= 0.0:
 		kill_enemy(e, cause)
 
@@ -1233,10 +1450,13 @@ func kill_enemy(e: Enemy, cause: String) -> void:
 	if e.gone:
 		return
 	e.gone = true
+	_alive -= 1
 	e.hp = 0.0
 	kills += 1
-	gold_run += e.gold
-	Profile.add_gold(e.gold)
+	_kill_by[e.kind] = int(_kill_by.get(e.kind, 0)) + 1
+	var pay := e.gold + Profile.salvage_bonus()
+	gold_run += pay
+	Profile.add_gold(pay)
 	Profile.add_act_xp(e.xp)
 	_gain_xp(e.xp)
 	Sfx.play("hit")
@@ -1246,22 +1466,18 @@ func kill_enemy(e: Enemy, cause: String) -> void:
 		e.armed = false
 	if e.kind == "diamond" and cause != "dev":
 		_split_diamond(e)
-	if cause == "laser" and rank("laser_explode") > 0:
-		var radius := float(Balance.getv("laser.explode_radius"))
-		var raw := e.hp_max * float(Balance.getv("laser.explode_hp_frac"))
-		for other in enemies:
-			if other == e or other.gone:
-				continue
-			if Vector2(other.x, other.y).distance_to(Vector2(e.x, e.y)) <= radius:
-				deal(other, raw, 0.0, "explode")
-		shocks.append({"x": e.x, "y": e.y, "r": radius, "life": 0.25, "max": 0.25})
+	var burst := (cause == "laser" and rank("laser_explode") > 0) or (has_combo("cook") and _in_flame(e))
+	if burst:
+		_death_burst(e)
 
 
 func hurt(amount: float) -> void:
 	if not alive or Balance.god_mode:
 		return
 	var dealt := Formulas.mitigate(amount, defense_now(), 0.0)
+	dealt *= 1.0 - Profile.damage_reduction()
 	hull -= dealt
+	hull_lost += dealt
 	if Profile.shake:
 		shake = maxf(shake, 7.0)
 	_floater(_player.x, _player.y - 36.0, "-%d" % int(round(dealt)), UIKit.DANGER)
@@ -1307,6 +1523,7 @@ func _die() -> void:
 	banner_life = 4.0
 	Sfx.play("dead")
 	Profile.note_round(round_num)
+	Profile.record_run(_run_report())
 	_show_gameover()
 
 
@@ -1326,19 +1543,42 @@ func _by_id(id: int) -> Enemy:
 	return _ids[id]
 
 
-func _threat_target(reach: float) -> Enemy:
+func _aim_at(mode: String, origin: Vector2, reach: float, drone: bool = false, attack: float = -1.0) -> Enemy:
 	var best: Enemy = null
-	var best_score := -1.0
+	var best_score := 0.0
+	var found := false
 	for e in enemies:
-		if e.gone or not _in_front(e.y):
+		var at := Vector2(e.x, e.y)
+		if drone:
+			if not _drone_sees(e, origin, reach):
+				continue
+			if attack >= 0.0 and origin.distance_to(at) > attack:
+				continue
+		elif e.gone or not _in_front(e.y) or origin.distance_to(at) > reach:
 			continue
-		if _player.distance_to(Vector2(e.x, e.y)) > reach:
-			continue
-		var score := _threat(e)
-		if score > best_score:
+		var score := _aim_score(mode, e, origin, at)
+		if not found or score > best_score:
+			found = true
 			best_score = score
 			best = e
 	return best
+
+
+func _aim_score(mode: String, e: Enemy, origin: Vector2, at: Vector2) -> float:
+	var dist := origin.distance_to(at)
+	match mode:
+		"closest":
+			return -dist
+		"furthest":
+			return dist
+		"weakest":
+			return -e.hp
+		"strongest":
+			return e.hp
+		"first":
+			return -(_player.y - e.y)
+		_:
+			return _threat(e)
 
 
 func _threat(e: Enemy) -> float:
@@ -1373,20 +1613,6 @@ func _nearest(origin: Vector2, reach: float) -> Enemy:
 		var dist := origin.distance_to(Vector2(e.x, e.y))
 		if dist <= best_d:
 			best_d = dist
-			best = e
-	return best
-
-
-func _strongest(reach: float) -> Enemy:
-	var best: Enemy = null
-	var best_hp := -1.0
-	for e in enemies:
-		if e.gone or not _in_front(e.y):
-			continue
-		if _player.distance_to(Vector2(e.x, e.y)) > reach:
-			continue
-		if e.hp > best_hp:
-			best_hp = e.hp
 			best = e
 	return best
 
@@ -1469,26 +1695,31 @@ func _bar(parent: Node, color: Color) -> ColorRect:
 func _build_tray() -> void:
 	var tray := PanelContainer.new()
 	tray.name = "Tray"
-	tray.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	tray.offset_top = -168
+	tray.mouse_filter = Control.MOUSE_FILTER_STOP
 	tray.add_theme_stylebox_override("panel", UIKit.panel_box())
 	add_child(tray)
 	_tray = tray
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	tray.add_child(box)
-	var toggle := UIKit.button("HIDE WEAPONS", false)
-	toggle.custom_minimum_size = Vector2(0, 40)
+	var toggle := UIKit.button("HIDE", false)
+	toggle.custom_minimum_size = Vector2(0, UIKit.px(36))
+	toggle.add_theme_font_size_override("font_size", int(round(UIKit.px(13.0))))
 	toggle.pressed.connect(func() -> void:
 		_tray_open = not _tray_open
+		if not _tray_open:
+			_inspect = ""
+			_close_card()
 		_tray_row.visible = _tray_open
-		toggle.text = "HIDE WEAPONS" if _tray_open else "SHOW WEAPONS"
+		toggle.text = "HIDE" if _tray_open else "WEAPONS"
 		_layout_chrome()
 	)
 	box.add_child(toggle)
-	_tray_row = HBoxContainer.new()
-	_tray_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_tray_row.add_theme_constant_override("separation", 8)
+	_tray_toggle = toggle
+	_tray_row = GridContainer.new()
+	_tray_row.columns = 3
+	_tray_row.add_theme_constant_override("h_separation", 4)
+	_tray_row.add_theme_constant_override("v_separation", 4)
 	box.add_child(_tray_row)
 	_refresh_tray()
 
@@ -1498,40 +1729,167 @@ func _refresh_tray() -> void:
 		return
 	for child in _tray_row.get_children():
 		child.queue_free()
-	var left := HBoxContainer.new()
-	left.alignment = BoxContainer.ALIGNMENT_END
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 6)
-	var right := HBoxContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 6)
-	var order_left: Array[String] = ["rail", "missile", "laser"]
-	var order_right: Array[String] = ["tesla", "drone", "flame"]
-	for kind in order_left:
-		left.add_child(_glyph(kind))
-	var ship := ShipBadge.new()
+	for kind in ["rail", "missile", "laser", "tesla", "drone", "flame"]:
+		_tray_row.add_child(_weapon_button(kind))
+
+
+func _weapon_button(kind: String) -> Button:
+	var button := Button.new()
+	button.focus_mode = Control.FOCUS_NONE
+	button.flat = true
+	button.clip_contents = true
 	var side := _chrome_size()
-	ship.custom_minimum_size = Vector2(side + 18.0, side)
-	for kind in order_right:
-		right.add_child(_glyph(kind))
-	_tray_row.add_child(left)
-	_tray_row.add_child(ship)
-	_tray_row.add_child(right)
-
-
-func _glyph(kind: String) -> Control:
+	button.custom_minimum_size = Vector2(side, side)
 	var glyph := Glyph.new()
-	var side := _chrome_size()
+	# Set this before the glyph enters the tree, or it assumes a 64px icon
+	# and draws out of the slot onto its neighbors.
 	glyph.custom_minimum_size = Vector2(side, side)
+	glyph.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	glyph.kind = kind
 	glyph.dim = kind != "rail" and not owned.get(kind, false)
-	return glyph
+	glyph.picked = kind == _inspect
+	button.add_child(glyph)
+	button.pressed.connect(func() -> void:
+		_toggle_inspect(kind)
+	)
+	return button
+
+
+func _toggle_inspect(kind: String) -> void:
+	if _inspect == kind:
+		_inspect = ""
+		_close_card()
+	else:
+		_inspect = kind
+		_open_card(kind)
+	_refresh_tray()
+	_layout_chrome()
+	call_deferred("_layout_chrome")
+
+
+func _close_card() -> void:
+	if _card != null:
+		_card.queue_free()
+	_card = null
+	_stat_label = null
+
+
+func _open_card(kind: String) -> void:
+	_close_card()
+	var card := PanelContainer.new()
+	card.name = "WeaponCard"
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_theme_stylebox_override("panel", UIKit.panel_box())
+	card.custom_minimum_size = Vector2(UIKit.px(250), 0)
+	add_child(card)
+	_card = card
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	card.add_child(col)
+	var title := UIKit.label(_weapon_name(kind).to_upper(), 16, UIKit.AMBER, true, true)
+	col.add_child(title)
+	_stat_label = UIKit.label("", 13, UIKit.TEXT, true)
+	_stat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stat_label.custom_minimum_size = Vector2(UIKit.px(230), 0)
+	col.add_child(_stat_label)
+	_fill_stats()
+	if not owned.get(kind, false):
+		return
+	if kind == "flame":
+		col.add_child(UIKit.label("Hits every ship in the cone.", 13, UIKit.MUTED, true))
+		return
+	col.add_child(UIKit.label("TARGET", 12, UIKit.MUTED, true))
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	col.add_child(grid)
+	for pair in [["closest", "CLOSE"], ["furthest", "FAR"], ["weakest", "WEAK"], ["strongest", "STRONG"], ["first", "FIRST"], ["threat", "THREAT"]]:
+		grid.add_child(_aim_button(kind, str(pair[0]), str(pair[1])))
+
+
+func _aim_button(kind: String, mode: String, label: String) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = Vector2(UIKit.px(74), UIKit.px(30))
+	button.add_theme_font_override("font", UIKit.font_mono())
+	button.add_theme_font_size_override("font_size", int(round(UIKit.px(11.0))))
+	var on := Profile.aim_for(kind) == mode
+	var box := StyleBoxFlat.new()
+	box.bg_color = UIKit.PANEL
+	box.border_color = UIKit.AMBER if on else UIKit.LINE
+	box.set_border_width_all(2 if on else 1)
+	box.set_corner_radius_all(2)
+	box.content_margin_left = 4
+	box.content_margin_right = 4
+	box.content_margin_top = 2
+	box.content_margin_bottom = 2
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_color_override("font_color", UIKit.AMBER if on else UIKit.TEXT)
+	button.pressed.connect(func() -> void:
+		Profile.set_aim(kind, mode)
+		if kind == "laser":
+			_laser_id = -1
+			_laser_switch = 0.0
+		_open_card(kind)
+		call_deferred("_layout_chrome")
+	)
+	return button
+
+
+func _fill_stats() -> void:
+	if _stat_label == null or _inspect == "":
+		return
+	_stat_label.text = _stat_text(_inspect)
+
+
+func _stat_text(kind: String) -> String:
+	if not owned.get(kind, false):
+		if kind == "rail":
+			return "Fitted."
+		return "Not fitted.\nUnlocks at act %d." % int(Balance.getv("unlock." + kind))
+	match kind:
+		"rail":
+			var rate := 1.0 / _shot_interval("rail.rate", "rail.rate_per_level")
+			var text := "DAMAGE  %d\nRATE  %.2f /s\nRANGE  %d\nPIERCE  %d" % [int(round(_damage("rail", "upgrades.rail_damage_pct"))), rate, int(_reach("rail.range")), rank("rail_pierce")]
+			if rank("rail_static") > 0:
+				text += "\nSTATIC  %d%%" % int(round(float(Balance.getv("upgrades.rail_static_frac")) * 100.0))
+			text += "\nCRIT  %.1f%%\nx%.2f" % [Profile.rail_crit_chance() * 100.0, Profile.rail_crit_mult()]
+			return text
+		"missile":
+			var reload := Formulas.reload_time(float(Balance.getv("missile.reload")), float(Balance.getv("upgrades.missile_reload_sec")), rank("missile_reload"), float(Balance.getv("missile.reload_min"))) / _haste
+			var text := "DAMAGE  %d\nRELOAD  %.2fs\nRANGE  %d\nSPEED  %d\nCOUNT  %d\nBLAST  %d" % [int(round(_damage("missile"))), reload, int(_missile_reach()), int(Profile.missile_speed()), Profile.missile_count(), int(round(float(Balance.getv("missile.aoe")) * pow(1.0 + float(Balance.getv("upgrades.missile_aoe_pct")), float(rank("missile_aoe")))))]
+			if rank("missile_split") > 0:
+				text += "\nSPLIT  %d" % (int(Balance.getv("upgrades.missile_split_per")) * rank("missile_split"))
+			return text
+		"laser":
+			var interval := float(Balance.getv("laser.tick")) * pow(float(Balance.getv("upgrades.laser_rate_factor")), float(rank("laser_rate"))) / _haste
+			return "DAMAGE  %d / tick\nRATE  %.2f /s\nRANGE  %d\nSHRED  %d%%" % [int(round(_damage("laser"))), 1.0 / maxf(interval, 0.05), int(_reach("laser.range")), int(round(Profile.laser_shred() * 100.0))]
+		"tesla":
+			var rate := 1.0 / _shot_interval("tesla.rate", "tesla.rate_per_level")
+			var arcs := Formulas.count_with_rank(int(Balance.getv("tesla.bounces")), int(Balance.getv("upgrades.tesla_targets_per")), rank("tesla_targets"))
+			return "DAMAGE  %d\nRATE  %.2f /s\nRANGE  %d\nSTUN  %.1fs\nARCS  %d" % [int(round(_damage("tesla", "upgrades.tesla_damage_pct"))), rate, int(_reach("tesla.range")), Profile.tesla_stun(), arcs]
+		"drone":
+			var rate := 1.0 / _shot_interval("drone.rate", "drone.rate_per_level")
+			var count := Formulas.count_with_rank(int(Balance.getv("drone.count")), int(Balance.getv("upgrades.drone_count_per")), rank("drone_count"))
+			return "DAMAGE  %d\nRATE  %.2f /s\nDRONES  %d\nDETECT  %d\nATTACK  %d" % [int(round(_damage("drone", "upgrades.drone_damage_pct"))), rate, count, int(_reach("drone.detect")), int(minf(float(Balance.getv("drone.range")), _reach("drone.detect")))]
+		"flame":
+			var interval := float(Balance.getv("flame.tick")) / _haste
+			return "DAMAGE  %d / tick\nRATE  %.2f /s\nREACH  %d\nCONE  %d°" % [int(round(_damage("flame", "upgrades.flame_damage_pct"))), 1.0 / maxf(interval, 0.05), int(flame_reach()), int(round(rad_to_deg(flame_half_angle()) * 2.0))]
+	return ""
 
 
 func _chrome_size() -> float:
 	var w := size.x if size.x > 2.0 else get_viewport_rect().size.x
+	var h := size.y if size.y > 2.0 else get_viewport_rect().size.y
 	var s := ScreenFit.px(w, 1.0)
-	return clampf(w / 32.0, 18.0 * s, 28.0 * s)
+	if h > w * 1.15:
+		return clampf((w - 48.0) / 8.0, 36.0 * s, 46.0 * s)
+	return clampf(w / 36.0, 28.0 * s, 40.0 * s)
 
 
 func _layout_chrome() -> void:
@@ -1541,13 +1899,38 @@ func _layout_chrome() -> void:
 	var h := size.y if size.y > 2.0 else get_viewport_rect().size.y
 	var w := size.x if size.x > 2.0 else get_viewport_rect().size.x
 	var s := ScreenFit.px(w, 1.0)
-	var compact := h / s < 700.0
-	var tray_floor := ((108.0 if compact else 120.0) if _tray_open else 44.0) * s
-	var tray_h := maxf(_tray.get_combined_minimum_size().y + 6.0, tray_floor)
-	_span(_field, 0.0, 1.0, 0.0, -tray_h)
-	_span(_tray, 1.0, 1.0, -tray_h, 0.0)
+	var portrait := h > w * 1.15
+	_span(_field, 0.0, 1.0, 0.0, 0.0)
 	var pad := 10.0 * s
-	var box_w := clampf(w * 0.42, 220.0 * s, 340.0 * s)
+	_pin_corner(_tray, pad, pad)
+	if _card != null and is_instance_valid(_card):
+		var tray_size := _tray.get_combined_minimum_size()
+		var card_size := _card.get_combined_minimum_size()
+		var gap := 8.0
+		var room := w - pad * 3.0 - tray_size.x
+		_card.anchor_left = 0.0
+		_card.anchor_right = 0.0
+		_card.anchor_top = 1.0
+		_card.anchor_bottom = 1.0
+		if card_size.x + gap < room:
+			_card.offset_left = pad + tray_size.x + gap
+			_card.offset_right = _card.offset_left + card_size.x
+			_card.offset_bottom = -pad
+			_card.offset_top = -pad - card_size.y
+		else:
+			var card_w := minf(card_size.x, w - pad * 2.0)
+			_card.offset_left = pad
+			_card.offset_right = pad + card_w
+			_card.offset_bottom = -pad - tray_size.y - gap
+			_card.offset_top = _card.offset_bottom - card_size.y
+	var btn_w := maxf(64.0 * s, _pause_btn.custom_minimum_size.x if _pause_btn != null else 64.0)
+	var max_box := maxf(w - pad * 3.0 - btn_w, 120.0)
+	var box_w := clampf(w * (0.58 if portrait else 0.42), 180.0 * s, minf(300.0 * s if portrait else 340.0 * s, max_box))
+	if portrait:
+		var glass := UIKit.glass_box()
+		glass.bg_color.a = 0.9
+		glass.border_color.a = 0.85
+		_hud.add_theme_stylebox_override("panel", glass)
 	_hud.anchor_left = 0.0
 	_hud.anchor_right = 0.0
 	_hud.anchor_top = 0.0
@@ -1569,13 +1952,26 @@ func _layout_chrome() -> void:
 		_pause_btn.offset_bottom = pad + bh
 	# Field fills to the top. The readout sits over it and does not take a row.
 	move_child(_field, 0)
-	for node in [_hud, _pause_btn, _tray, _pause_layer, _upgrade_layer, _over_layer]:
+	for node in [_hud, _pause_btn, _tray, _card, _pause_layer, _upgrade_layer, _over_layer]:
 		if node != null and node.get_parent() == self:
 			move_child(node, get_child_count() - 1)
 	var side := _chrome_size()
 	if absf(side - _chrome) > 0.5:
 		_chrome = side
 		_refresh_tray()
+		_pin_corner(_tray, pad, pad)
+
+
+func _pin_corner(node: Control, left: float, bottom: float) -> void:
+	var box := node.get_combined_minimum_size()
+	node.anchor_left = 0.0
+	node.anchor_right = 0.0
+	node.anchor_top = 1.0
+	node.anchor_bottom = 1.0
+	node.offset_left = left
+	node.offset_right = left + box.x
+	node.offset_bottom = -bottom
+	node.offset_top = -bottom - box.y
 
 
 func _span(node: Control, top_anchor: float, bottom_anchor: float, top_off: float, bottom_off: float) -> void:
@@ -1640,6 +2036,8 @@ func _build_pause() -> void:
 	box.add_child(UIKit.label(Profile.act_lore(), 15, UIKit.MUTED))
 	box.add_child(UIKit.label("Sound", 16, UIKit.MUTED))
 	box.add_child(UIKit.volume_row())
+	box.add_child(UIKit.label("Music", 16, UIKit.MUTED))
+	box.add_child(UIKit.volume_row("music"))
 	var resume := UIKit.button("RESUME", true)
 	resume.pressed.connect(toggle_pause)
 	box.add_child(resume)
@@ -1653,6 +2051,7 @@ func _build_pause() -> void:
 	var abandon := UIKit.button("ABANDON RUN", false)
 	abandon.pressed.connect(func() -> void:
 		Profile.note_round(round_num)
+		Profile.record_run(_run_report())
 		leave.emit(false)
 	)
 	box.add_child(abandon)
@@ -1668,34 +2067,45 @@ func _open_upgrade() -> void:
 	for child in _upgrade_layer.get_children():
 		if not (child is ColorRect):
 			child.queue_free()
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 24)
-	margin.add_theme_constant_override("margin_bottom", 24)
-	_upgrade_layer.add_child(margin)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	margin.add_child(scroll)
-	var center := CenterContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(center)
+	var view := get_viewport_rect().size
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 10)
-	col.custom_minimum_size = Vector2(clampf(get_viewport_rect().size.x - 48.0, 260.0, 520.0), 0)
-	center.add_child(col)
+	col.custom_minimum_size = Vector2(clampf(view.x - 48.0, 260.0, 520.0), 0)
 	col.add_child(UIKit.label("CHOOSE AN UPGRADE", 26, UIKit.AMBER, false, true))
 	col.add_child(UIKit.label("Level %d. Three offers, one pick." % match_level, 16, UIKit.MUTED))
 	for card in _roll_cards():
 		var button := UIKit.button(card["title"] + "\n" + card["body"], false)
-		button.custom_minimum_size = Vector2(0, ScreenFit.px(get_viewport_rect().size.x, 56.0))
+		button.custom_minimum_size = Vector2(0, ScreenFit.px(view.x, 56.0))
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(_pick.bind(card["id"]))
 		col.add_child(button)
+	if view.y > view.x * 1.15:
+		var center := CenterContainer.new()
+		center.set_anchors_preset(Control.PRESET_FULL_RECT)
+		center.offset_left = 16
+		center.offset_right = -16
+		center.offset_top = 24
+		center.offset_bottom = -24
+		_upgrade_layer.add_child(center)
+		center.add_child(col)
+	else:
+		var margin := MarginContainer.new()
+		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		margin.add_theme_constant_override("margin_left", 16)
+		margin.add_theme_constant_override("margin_right", 16)
+		margin.add_theme_constant_override("margin_top", 24)
+		margin.add_theme_constant_override("margin_bottom", 24)
+		_upgrade_layer.add_child(margin)
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		margin.add_child(scroll)
+		var center := CenterContainer.new()
+		center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(center)
+		center.add_child(col)
 	_upgrade_layer.visible = true
 
 
@@ -1709,29 +2119,132 @@ func _pick(card_id: String) -> void:
 	_refresh_tray()
 
 
+func has_combo(id: String) -> bool:
+	return bool(combos.get(id, false))
+
+
+func _in_flame(e: Enemy) -> bool:
+	return _point_in_flame(Vector2(e.x, e.y))
+
+
+func _point_in_flame(at: Vector2) -> bool:
+	if not owned.get("flame", false):
+		return false
+	var rel := at - _player
+	var dist := rel.length()
+	if dist > flame_reach() or dist < 1.0:
+		return false
+	return absf(angle_difference(-PI * 0.5, rel.angle())) <= flame_half_angle()
+
+
+func _any_in_flame() -> bool:
+	for e in enemies:
+		if not e.gone and _in_flame(e):
+			return true
+	return false
+
+
+func _flame_target(origin: Vector2, attack: float) -> Enemy:
+	var best: Enemy = null
+	var best_d := attack
+	for e in enemies:
+		if e.gone or not _in_flame(e):
+			continue
+		var dist := origin.distance_to(Vector2(e.x, e.y))
+		if dist <= best_d:
+			best_d = dist
+			best = e
+	return best
+
+
+func _escort_point(index: int, count: int) -> Vector2:
+	var side := -1.0 if index % 2 == 0 else 1.0
+	if count <= 1:
+		side = 0.0
+	var ang := -PI * 0.5 + side * flame_half_angle() * 0.85
+	return _player + Vector2(cos(ang), sin(ang)) * flame_reach() * 0.45
+
+
+func _relay_list(origin: Vector2, count: int, reach: float, ignore_id: int) -> Array:
+	var pool: Array = []
+	for e in enemies:
+		if e.gone or e.id == ignore_id or not _in_front(e.y):
+			continue
+		if _player.distance_to(Vector2(e.x, e.y)) > reach:
+			continue
+		pool.append(e)
+	pool.sort_custom(func(a, b):
+		var a_stun := 0 if a.stun > 0.0 else 1
+		var b_stun := 0 if b.stun > 0.0 else 1
+		if a_stun != b_stun:
+			return a_stun < b_stun
+		return origin.distance_to(Vector2(a.x, a.y)) < origin.distance_to(Vector2(b.x, b.y))
+	)
+	if pool.size() > count:
+		pool.resize(count)
+	return pool
+
+
+func _drone_snap(target: Enemy) -> void:
+	for unit in drones:
+		if not unit.alive:
+			continue
+		deal(target, _damage("drone", "upgrades.drone_damage_pct"), 0.0, "drone")
+		arcs.append({"pts": [Vector2(unit.x, unit.y), Vector2(target.x, target.y)], "life": 0.07, "kind": "drone"})
+		return
+
+
+func _death_burst(e: Enemy) -> void:
+	var radius := float(Balance.getv("laser.explode_radius"))
+	var raw := e.hp_max * float(Balance.getv("laser.explode_hp_frac"))
+	for other in enemies:
+		if other == e or other.gone:
+			continue
+		if Vector2(other.x, other.y).distance_to(Vector2(e.x, e.y)) <= radius:
+			deal(other, raw, 0.0, "explode")
+	shocks.append({"x": e.x, "y": e.y, "r": radius, "life": 0.25, "max": 0.25})
+
+
+func _offer_combos(pool: Array) -> void:
+	for spec in Combos.all():
+		var id := str(spec["id"])
+		if not Profile.combos.has(id) or has_combo(id):
+			continue
+		if rank(str(spec["a"])) < int(Balance.getv("upgrades." + str(spec["a"]) + "_max")):
+			continue
+		if rank(str(spec["b"])) < int(Balance.getv("upgrades." + str(spec["b"]) + "_max")):
+			continue
+		if str(spec["left"]) != "rail" and not owned.get(str(spec["left"]), false):
+			continue
+		if str(spec["right"]) != "rail" and not owned.get(str(spec["right"]), false):
+			continue
+		pool.append({"id": "combo_" + id, "title": str(spec["title"]), "body": str(spec["detail"]), "weight": 4})
+
+
 func _roll_cards() -> Array:
 	var pool: Array = []
 	for weapon in ["missile", "laser", "tesla", "drone", "flame"]:
 		if Profile.weapon_unlocked(weapon) and not owned.get(weapon, false):
 			pool.append({"id": "acq_" + weapon, "title": "ARM " + _weapon_name(weapon).to_upper(), "body": _acquire_body(weapon), "weight": 5})
-	_add_upgrade(pool, "rail_damage", "rail", "RAIL DAMAGE", "Damage +25% for the railgun.", int(Balance.getv("upgrades.rail_damage_max")))
+	_add_upgrade(pool, "rail_damage", "rail", "RAIL DAMAGE", "Damage +15% for the railgun.", int(Balance.getv("upgrades.rail_damage_max")))
 	_add_upgrade(pool, "rail_pierce", "rail", "PIERCE", "Bolts continue into another ship at half damage.", int(Balance.getv("upgrades.rail_pierce_max")))
 	_add_upgrade(pool, "rail_static", "rail", "STATIC", "The round is charged. On a hit it jumps to one nearby ship for 25% damage.", int(Balance.getv("upgrades.rail_static_max")))
 	_add_upgrade(pool, "missile_aoe", "missile", "WIDER BLAST", "Explosion radius +15%.", int(Balance.getv("upgrades.missile_aoe_max")))
-	_add_upgrade(pool, "missile_reload", "missile", "FASTER RELOAD", "Missiles reload 1 second faster.", int(Balance.getv("upgrades.missile_reload_max")))
+	_add_upgrade(pool, "missile_reload", "missile", "FASTER RELOAD", "Missiles reload 0.55 seconds faster.", int(Balance.getv("upgrades.missile_reload_max")))
 	_add_upgrade(pool, "missile_split", "missile", "SPLIT", "On impact, extra missiles break away. They home like a normal missile, a little smaller, at half damage.", int(Balance.getv("upgrades.missile_split_max")))
 	_add_upgrade(pool, "laser_rate", "laser", "FASTER BEAM", "The laser ticks damage more often.", int(Balance.getv("upgrades.laser_rate_max")))
 	_add_upgrade(pool, "laser_reflect", "laser", "REFLECT", "The beam jumps to another ship at half damage.", int(Balance.getv("upgrades.laser_reflect_max")))
-	_add_upgrade(pool, "laser_explode", "laser", "DETONATE", "Ships destroyed by the laser burst for half their hull.", int(Balance.getv("upgrades.laser_explode_max")))
-	_add_upgrade(pool, "tesla_damage", "tesla", "TESLA DAMAGE", "Zap damage +25%.", int(Balance.getv("upgrades.tesla_damage_max")))
-	_add_upgrade(pool, "tesla_targets", "tesla", "MORE ARCS", "The chain hits 2 more ships.", int(Balance.getv("upgrades.tesla_targets_max")))
+	_add_upgrade(pool, "laser_explode", "laser", "DETONATE", "Ships destroyed by the laser burst for 18% of their hull.", int(Balance.getv("upgrades.laser_explode_max")))
+	_add_upgrade(pool, "tesla_damage", "tesla", "TESLA DAMAGE", "Zap damage +12%.", int(Balance.getv("upgrades.tesla_damage_max")))
+	_add_upgrade(pool, "tesla_targets", "tesla", "MORE ARCS", "The chain hits 1 more ship.", int(Balance.getv("upgrades.tesla_targets_max")))
 	_add_upgrade(pool, "tesla_conductive", "tesla", "CONDUCTIVE", "While a ship is stunned, every weapon hits it 15% harder.", int(Balance.getv("upgrades.tesla_conductive_max")))
-	_add_upgrade(pool, "drone_damage", "drone", "DRONE DAMAGE", "Each drone hits 20% harder.", int(Balance.getv("upgrades.drone_damage_max")))
-	_add_upgrade(pool, "drone_count", "drone", "MORE DRONES", "Launch 2 more drones.", int(Balance.getv("upgrades.drone_count_max")))
+	_add_upgrade(pool, "drone_damage", "drone", "DRONE DAMAGE", "Each drone hits 12% harder.", int(Balance.getv("upgrades.drone_damage_max")))
+	_add_upgrade(pool, "drone_count", "drone", "MORE DRONES", "Launch 1 more drone.", int(Balance.getv("upgrades.drone_count_max")))
 	_add_upgrade(pool, "drone_missiles", "drone", "DRONE MISSILES", "Each drone gains a missile every 2 seconds.", int(Balance.getv("upgrades.drone_missiles_max")))
-	_add_upgrade(pool, "flame_range", "flame", "LONGER FLAME", "Flame reach +250, up to 1000.", int(Balance.getv("upgrades.flame_range_max")))
-	_add_upgrade(pool, "flame_damage", "flame", "HOTTER FLAME", "Flame ticks +25% damage.", int(Balance.getv("upgrades.flame_damage_max")))
+	_add_upgrade(pool, "flame_range", "flame", "LONGER FLAME", "Flame reach +500, up to 2500.", int(Balance.getv("upgrades.flame_range_max")))
+	_add_upgrade(pool, "flame_damage", "flame", "HOTTER FLAME", "Flame ticks +15% damage.", int(Balance.getv("upgrades.flame_damage_max")))
 	_add_upgrade(pool, "flame_width", "flame", "WIDER FLAME", "The cone opens 10% wider.", int(Balance.getv("upgrades.flame_width_max")))
+	_offer_combos(pool)
 	if pool.size() < 3:
 		pool.append({"id": "util_heal", "title": "PATCH THE HULL", "body": "Restore %d%% of max hull." % int(float(Balance.getv("utility.heal_frac")) * 100.0), "weight": 2})
 		pool.append({"id": "util_gold", "title": "SCAVENGE", "body": "Bank bonus gold for research.", "weight": 2})
@@ -1782,6 +2295,12 @@ func _apply_card(card_id: String) -> void:
 		banner = key.replace("_", " ").to_upper()
 		banner_life = 1.1
 		return
+	if card_id.begins_with("combo_"):
+		var combo_id := card_id.trim_prefix("combo_")
+		combos[combo_id] = true
+		banner = str(Combos.get_spec(combo_id).get("title", "COMBO"))
+		banner_life = 1.6
+		return
 	match card_id:
 		"util_heal":
 			sync_hull_max()
@@ -1794,10 +2313,25 @@ func _apply_card(card_id: String) -> void:
 			overclock = mini(overclock + 1, int(Balance.getv("utility.overclock_max")))
 
 
+func _run_report() -> Dictionary:
+	var only_rail := true
+	var fitted := 1
+	for weapon in ["missile", "laser", "tesla", "drone", "flame"]:
+		if owned.get(weapon, false):
+			only_rail = false
+			fitted += 1
+	return {
+		"kills": _kill_by.duplicate(),
+		"damage": _dmg_by.duplicate(),
+		"round": round_num,
+		"rail_only": only_rail,
+		"full_fit": fitted >= 6,
+		"low_hull": _low_round > 0 and round_num > _low_round,
+	}
+
+
 func _show_gameover() -> void:
-	for child in _over_layer.get_children():
-		if not (child is ColorRect):
-			child.queue_free()
+	_clear_over()
 	var box := VBoxContainer.new()
 	box.set_anchors_preset(Control.PRESET_CENTER)
 	box.offset_left = -190
@@ -1815,6 +2349,18 @@ func _show_gameover() -> void:
 	box.add_child(UIKit.label(Profile.act_lore(), 15, UIKit.MUTED))
 	box.add_child(UIKit.label(Profile.next_unlock_label(), 16, UIKit.MUTED))
 	box.add_child(UIKit.label(Profile.mastery_label(), 16, UIKit.MUTED))
+	if not Profile.recent_feats.is_empty():
+		var gained := 0
+		var names: PackedStringArray = []
+		for spec in Profile.recent_feats:
+			gained += int(spec["points"])
+			names.append(str(spec["title"]))
+		Profile.recent_feats.clear()
+		box.add_child(UIKit.label("+%d feat points" % gained, 16, UIKit.AMBER, true))
+		box.add_child(UIKit.label(", ".join(names), 15, UIKit.TEXT))
+	var stats := UIKit.button("RUN STATS", false)
+	stats.pressed.connect(_show_run_stats)
+	box.add_child(stats)
 	var again := UIKit.button("DEPLOY AGAIN", true)
 	again.pressed.connect(func() -> void: leave.emit(true))
 	box.add_child(again)
@@ -1822,6 +2368,85 @@ func _show_gameover() -> void:
 	menu.pressed.connect(func() -> void: leave.emit(false))
 	box.add_child(menu)
 	_over_layer.visible = true
+
+
+func _show_run_stats() -> void:
+	_clear_over()
+	var view := get_viewport_rect().size
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var edge := 16
+	margin.add_theme_constant_override("margin_left", edge)
+	margin.add_theme_constant_override("margin_right", edge)
+	margin.add_theme_constant_override("margin_top", edge)
+	margin.add_theme_constant_override("margin_bottom", edge)
+	_over_layer.add_child(margin)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	margin.add_child(scroll)
+	var center := CenterContainer.new()
+	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	col.custom_minimum_size = Vector2(clampf(view.x - 48.0, 260.0, 420.0), 0)
+	center.add_child(col)
+	col.add_child(UIKit.label("RUN STATS", 26, UIKit.AMBER, false, true))
+	col.add_child(UIKit.label("Round %d    Level %d" % [round_num, match_level], 16, UIKit.MUTED, true))
+	col.add_child(UIKit.label("DAMAGE", 16, UIKit.AMBER, false, true))
+	for weapon in ["rail", "missile", "laser", "tesla", "drone", "flame"]:
+		var dealt := int(round(float(_dmg_by.get(weapon, 0.0))))
+		if dealt <= 0 and weapon != "rail" and not owned.get(weapon, false):
+			continue
+		col.add_child(UIKit.label(_stat_row(_weapon_name(weapon), dealt), 16, UIKit.TEXT, true))
+	col.add_child(UIKit.label("KILLS", 16, UIKit.AMBER, false, true))
+	var any_kill := false
+	for kind in ["circle", "triangle", "square", "rect", "diamond", "chevron", "cross", "mine", "hex"]:
+		var count := int(_kill_by.get(kind, 0))
+		if count <= 0:
+			continue
+		any_kill = true
+		col.add_child(UIKit.label(_stat_row(_kind_name(kind), count), 16, UIKit.TEXT, true))
+	if not any_kill:
+		col.add_child(UIKit.label("None", 16, UIKit.MUTED, true))
+	col.add_child(UIKit.label(_stat_row("Hull lost", int(round(hull_lost))), 16, UIKit.DANGER, true))
+	col.add_child(UIKit.label(_stat_row("Gold", int(gold_run)), 16, UIKit.AMBER, true))
+	var back := UIKit.button("BACK", false)
+	back.pressed.connect(_show_gameover)
+	col.add_child(back)
+	_over_layer.visible = true
+
+
+func _clear_over() -> void:
+	for child in _over_layer.get_children():
+		if not (child is ColorRect):
+			child.queue_free()
+
+
+func _stat_row(label: String, value: int) -> String:
+	return "%s  %s" % [label, _commas(value)]
+
+
+func _commas(value: int) -> String:
+	var sign := "-" if value < 0 else ""
+	var digits := str(absi(value))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.substr(digits.length() - 3, 3) + out
+		digits = digits.substr(0, digits.length() - 3)
+	return sign + digits + out
+
+
+func _kind_name(kind: String) -> String:
+	match kind:
+		"rect":
+			return "Rectangle"
+		"hex":
+			return "Hex"
+		_:
+			return kind.capitalize()
 
 
 func _refresh_hud() -> void:
@@ -1835,6 +2460,7 @@ func _refresh_hud() -> void:
 	_hull_fill.anchor_right = clampf(hull / maxf(hull_max, 1.0), 0.0, 1.0)
 	_xp_fill.anchor_right = 1.0 if match_level >= int(Balance.getv("player.level_cap")) else clampf(xp / maxf(need, 1.0), 0.0, 1.0)
 	_act_fill.anchor_right = Profile.act_ratio()
+	_fill_stats()
 
 
 func _weapon_name(id: String) -> String:

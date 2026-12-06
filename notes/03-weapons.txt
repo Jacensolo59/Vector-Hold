@@ -1,7 +1,15 @@
 WEAPONS
 
+During a match the weapons sit in a box at the bottom left. HIDE closes it.
+Tap a fitted weapon to see its live damage, rate, and range, and to choose
+what it shoots: CLOSE, FAR, WEAK, STRONG, FIRST (nearest the hull), or THREAT.
+The flamethrower has no single target. It burns every ship in its cone.
+The choice is saved.
+
 You start a match with the railgun only. Other weapons are offered as upgrade cards
-once your act level has unlocked them. Order follows the design document:
+once your act level has unlocked them. Buying one mounts it on the hull: missile
+pods on the wings, a laser spine, tesla coils, flame nozzles, and drone bays.
+The rail barrel is always there. Order follows the design document:
 
   Act 1  Railgun, always
   Act 2  Missiles
@@ -18,51 +26,61 @@ All owned weapons scale with the current match level:
 Level 1 is the written base. Research damage multipliers and in-match upgrade ranks stack on top.
 
 RAILGUN
-  Damage 24 + 3 per level
-  Fire rate 1.20 per second, +1.6% per level
+  Damage 24 + 0.7 per level
+  Fire rate 1.20 per second, +0.4% per level
   Range 11000 on the live 12000 field
-  It aims from the muzzle at where that ship will be when the bolt arrives,
-  then the center bolt keeps that lead while it is in flight. Pierce and static
-  are upgrade cards, not the base gun.
+  It aims from the muzzle at where that ship will be when the bolt arrives.
+  The round then flies straight. It does not curve in flight. Pierce keeps
+  that same line and hits the next ship the bolt passes through, at half damage.
 
 MISSILES
-  Damage 80 + 6 per level
-  Reload 4 seconds
-  Range 11000 on the live 12000 field (document 2750 on a 3000 field)
-  They home, then explode. Damage falls off from 100% at the center to the edge fraction
-  (25% until missile-edge research raises it).
+  Damage 80 + 0.8 per level
+  Reload 4 seconds, and never below 1.6 seconds
+  Range 7500 on the live 12000 field. Fuel research can push it to 9500.
+  Speed 2400 up the lane. Missile speed research adds 100 per rank, six ranks,
+  so a finished track is 3000. More missiles adds one missile to the volley
+  per rank, from 1 up to 4. They share one reload. A shot that cuts sideways is slowed so it crosses
+  the screen at that same pace. The lane is wide on screen and very tall in
+  the world, so an unpaced sideways shot looked much faster.
+  Homing guidance locks the ship they were fired at. They steer onto
+  where it will be, and turn harder while it slides across their nose. They do
+  not explode on a different ship along the way. Split missiles use the same
+  speed and the same guidance. Damage falls off from 100% at the center to the
+  edge fraction (25% until missile-edge research raises it).
   "Good against tanks" is why they aim at the highest hull in range.
 
 LASER
-  Damage 22 + 2.2 per level, applied every 0.25 seconds while a target is held
-  Range 10000 on the live field (document 2500)
+  Damage 11 + 0.25 per level, applied every 0.28 seconds while a target is held
+  Range 6000 on the live field
   It keeps firing until that ship dies or leaves range, then waits retarget seconds.
   Over 1 second of focus it removes 40% of the target's defense (laser.shred_cap).
   Shred fades if the beam moves on.
 
 TESLA
-  Damage 16 + 1.6 per level
-  Fire rate 1.15 per second, +1.2% per level
+  Damage 12 + 0.3 per level
+  Fire rate 0.9 per second, +0.3% per level
   Range 7000 on the live field (document 1750)
-  Hits 3 ships before upgrades. The first is stunned 1.6s.
+  Hits 3 ships before upgrades. The first is stunned 1s.
+  The same ship cannot be stunned again for 3 seconds.
   Each later jump loses 0.20s of stun, never below stun_min.
-  A jump only happens if the next ship is within bounce_link (2800) and still in weapon range.
+  A jump only happens if the next ship is within bounce_link (1000) and still in weapon range.
 
 DRONES
   Start with 2. The document says fast, medium hull, medium defense, low damage.
   Hull 45 and defense 12 are fills (drone.hp, drone.defense).
-  Damage 6 + 2.2 per level, per drone
-  Fire rate 1.15 per second, +2% per level, per drone
+  Damage 6 + 0.3 per level, per drone
+  Fire rate 1.15 per second, +0.4% per level, per drone
   Detection range 8000, measured from the player like the other weapons.
   Attack range 1000, measured from the drone. They only shoot ships in front of them.
+  While they have a target they sit down-lane of it, inside that attack range, and fall back as the ship comes forward. They do not fly past it.
   If nothing is inside the detection range, they return to orbiting the player.
   Overlapping an enemy still chews their hull. Downed drones relaunch from the ship after drone.respawn seconds.
   The missile upgrade is separate. See the upgrades note.
 
 FLAMETHROWER
-  Damage 4 + 1.2 per level every 0.25 seconds to every ship in the cone
-  Range starts at 1000 and the upgrade adds 1000, capped at 4000
-  (document 250, plus 250, cap 1000)
+  Damage 6 + 0.15 per level every 0.25 seconds to every ship in the cone
+  Range starts at 1000. Reach research adds 40 per rank, up to 15 ranks.
+  The match upgrade still adds 500 and is capped at 2500.
   The base cone angle is flame.half_angle (0.30 radians). That angle is a fill.
   It only reaches forward.
 

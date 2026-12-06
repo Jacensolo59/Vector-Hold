@@ -49,7 +49,7 @@ Document values that were retuned for a long campaign, 1.0.29
 - Enemy defense, the number under each ship, compounds too (enemy.def_curve).
 - Railgun, laser, and tesla aim by threat: soonest damage to the hull.
 - Railgun penetration is 0.5% per rank, cap 40, so it matters against tanks.
-- Damage research is +2% per rank, cap 80, starting at 350 gold.
+- Damage research is +2.5% per rank, cap 80, starting at 350 gold.
 - Speeds are a little higher so a round is a fight, not a long wait.
 - The first boss is survivable. Later bosses, plus the hull bend, are the wall
   that research is meant to push.

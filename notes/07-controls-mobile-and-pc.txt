@@ -32,9 +32,14 @@ The volume slider is in Settings, and again on the pause screen during a run.
 Minus and plus step it by 5%. 0% mutes. Turn screen shake off there if you prefer a still camera.
 
 The layout scales with the resolution. 1280px wide is 1×. A 1920-wide monitor
-draws at 1.5× and a 3840-wide monitor at 3×. The ship, enemies, shots, drones,
-weapon icons, and menu type all follow that scale. A window under 960px wide
-stays 1:1 so a phone does not shrink the text away.
+draws at 1.5× and a 3840-wide monitor at 3×. A tall phone uses a 480-wide
+layout and the phone's own resolution scales that layout up, so a 1080-wide
+screen draws it at 2.25× and a 1440-wide screen at 3×. The home screen
+uses the height of the phone instead of sitting in a strip at the top.
+On a phone the weapon tray sizes its icons so all seven fit across the
+screen, the ship emblem stays inside its own button, and the hull box is
+solid enough that enemies passing the top of the field do not cover the
+numbers.
 
 The battlefield is 1000 wide by 3000 long. The lane is mapped onto the battle
 view, and the ships are sized from the view width so they stay readable at

@@ -16,7 +16,7 @@ When fewer than 3 real cards exist, the pool is padded with:
   Overclock        +utility.overclock_pct fire rate, up to utility.overclock_max stacks
 
 MAIN CHARACTER / RAILGUN
-  Damage      +25% per rank, max 3
+  Damage      +15% per rank, max 3
   Pierce      the bolt hits the first ship for full damage, then up to 1 more ship
               per rank at 50% of the original damage. Max 3 pierce.
   Static      the third railgun card. The round is charged. On each hit, it
@@ -26,34 +26,33 @@ MAIN CHARACTER / RAILGUN
 
 MISSILES
   Larger AoE     +15% explosion radius per rank. Safety cap 8 ranks (upgrades.missile_aoe_max).
-  Faster reload  -1 second per rank, max 3, and never below missile.reload_min.
-  Split          on impact, +2 missiles per rank. Each one homes like a normal
-                 missile. Speed is missile.split_speed, which starts equal to
-                 missile.speed. They are a little smaller, deal 50%, and do not split again.
+  Faster reload  -0.55 seconds per rank, max 3, and never below 1.6 seconds.
+  Split          on impact, +2 missiles per rank, max 3 ranks. Each one homes like a normal
+                 missile. They use the same speed as the missile that split.
+                 They are a little smaller, deal 50%, and do not split again.
 
 LASER
-  Attack faster  each rank multiplies the tick interval by laser_rate_factor (0.85).
-  Reflect        each rank bounces the tick to one more ship at 50% damage.
+  Attack faster  each rank multiplies the tick interval by 0.92, max 4 ranks.
+  Reflect        each rank bounces the tick to one more ship at 50% damage. Max 2.
   Targets explode  one rank. A ship killed by the laser bursts in 150 units
-                   for 50% of that ship's max hull. The burst does not chain.
+                   for 18% of that ship's max hull. The burst does not chain.
 
 TESLA
-  Increased damage      +25% per rank
-  Increased targets     +2 ships in the chain per rank
+  Increased damage      +12% per rank, max 4
+  Increased targets     +1 ship in the chain per rank, max 4
   Conductive            the third tesla card. While a ship is stunned, every
                         weapon deals +15% per rank to it. Max 3, so +45%.
                         The zap that starts the stun counts, and so does
                         anything that hits before the stun ends.
 
 DRONES
-  Increased damage      +20% per rank, per drone
-  More drones           +2 drones per rank
-  Drone missiles        +1 missile per rank per drone, 75% of a drone shot, 2 second reload
+  Increased damage      +12% per rank, per drone, max 4
+  More drones           +1 drone per rank, max 3
+  Drone missiles        +1 missile per rank per drone, max 2, 75% of a drone shot, 2 second reload
 
 FLAMETHROWER
-  Range          +1000 per rank, hard cap 4000, so 3 ranks fill the live range
-                 (document +250, cap 1000)
-  Damage         +25% per rank
-  Fire width     +10% cone per rank
+  Range          +500 per rank, hard cap 2500
+  Damage         +15% per rank, max 4
+  Fire width     +10% cone per rank, max 3
 
 Ranks reset every match. Research does not.
