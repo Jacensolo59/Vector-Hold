@@ -1,0 +1,41 @@
+ALLIANCES
+
+The pennant on the bottom of the main screen opens this.
+
+An alliance is a tag, a name, a short charter, and a roster. A tag is 2 to 4
+letters or numbers. A roster holds up to 30 pilots. Ranks are host, vice host,
+officer, and member. The host is the pilot who created it. The host can name
+one vice host. A vice host can set officers and members, and cannot change the
+host. Officers can accept or reject pilots who asked to join. The host and
+vice host can accept too.
+
+This build stores the roster on the device, in user://alliances.json. Joining
+a tag that is not already stored on this device fails. A join request waits
+until an officer accepts it. There is no server yet.
+
+ALLIANCE POINTS
+Opening the alliance claims the daily login once per day. The first day pays
+5. Each following day adds 5, up to 200, if the previous day was also claimed.
+A missed day starts the streak back at 5.
+
+UPGRADES
+Members, upgrades, and the weekly event each have their own screen.
+Damage upgrades exist for the railgun, missiles, laser, tesla, drones, and
+the pulse cannon. Each rank adds 0.1% damage, 1000 ranks, and stops at +100%.
+Hull adds 0.05% per rank and stops at +50%. Defense adds 0.025% per rank and
+stops at +25%. The next rank costs 5 points plus one more point every 8 ranks.
+A match reads these bonuses while the pilot is in the alliance.
+
+WEEKLY EVENT
+One normal ship is the boss for the week. It is chosen from the week and shown
+before the fight starts. The event runs from Monday 08:00 to Friday midnight,
+local time. Sunday shows a countdown until the next start.
+The boss is giant, does not die, and starts weak. A bar over it fills as the
+attempt's damage climbs. Each full bar raises its attack and defense, and the
+points for the attempt scale with the damage. The attempt ends when the hull
+breaks. Three challenges are available each day. Each one spends a try and
+starts the boss over. During a challenge the pilot fights with every weapon,
+maxed research, the chosen combos, and the alliance bonuses.
+Placement points are added to the alliance when the week ends:
+1st 600, 2nd 400, 3rd 260, 4th through 10th 140, and 70 after that.
+A pilot with no damage that week is not paid.

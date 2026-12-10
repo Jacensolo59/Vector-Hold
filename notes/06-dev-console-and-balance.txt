@@ -16,7 +16,7 @@ RESET PROGRESS in Settings clears the profile only.
 The number rows are four menus. Inside a menu, one group is open at a time.
   FIELD      battlefield, player, progress, unlocks
   RESEARCH   research costs, then upgrade cards
-  WEAPONS    railgun, missiles, laser, tesla, drones, flame
+  WEAPONS    railgun, missiles, laser, tesla, drones, pulse
   ENEMIES    hitboxes, enemy stats, waves
 The starting numbers are defaults() in the same file.
 scripts/balance.gd layers overrides on top. Combat never caches a number

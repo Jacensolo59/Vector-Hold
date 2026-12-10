@@ -52,8 +52,11 @@ static func met(spec: Dictionary) -> bool:
 		"damage":
 			return float(Profile.life_damage.get(str(spec.get("weapon", "")), 0.0)) >= float(need)
 		"every_weapon":
-			for weapon in ["rail", "missile", "laser", "tesla", "drone", "flame"]:
-				if float(Profile.life_damage.get(weapon, 0.0)) < float(need):
+			for weapon in ["rail", "missile", "laser", "tesla", "drone", "pulse"]:
+				var dealt := float(Profile.life_damage.get(weapon, 0.0))
+				if weapon == "pulse":
+					dealt += float(Profile.life_damage.get("flame", 0.0))
+				if dealt < float(need):
 					return false
 			return true
 		"rail_only":

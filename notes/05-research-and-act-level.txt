@@ -84,12 +84,13 @@ MORE MISSILES
   They fire together and share the reload. Split still happens per missile.
   The first rank costs 5000 gold. Each later rank costs 40% more.
 
-LASER, TESLA, DRONES, FLAMETHROWER
-Each still has the shared damage track, plus one job track.
+LASER, TESLA, DRONES, PULSE
+Each still has the shared damage track, plus a job track. The pulse has two.
   Laser focus     a held beam strips more defense, from 40% toward 70%. Cap 15.
   Tesla grip      the first stun climbs from 1s toward 2.6s. Cap 20.
   Drone wing      hull and defense on the escorts. It does not add drones. Cap 15.
-  Flame reach     +40 starting range per rank, cap 15. The match card still stops at 2500.
+  Pulse length    +40 to the wave per rank, cap 15. The match card adds 250, three times.
+  Pulse drag      +1% base slow per rank, cap 15, so the base stops at 25%. Match ranks add more.
 
 RAIL OVERCHARGE AND MISSILE FUEL
   Overcharge adds bolt speed and lead time. Cap 20. The shot still flies straight.

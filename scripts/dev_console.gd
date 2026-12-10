@@ -190,7 +190,7 @@ func _menu_of(section: String) -> String:
 		return "field"
 	if section == "Research" or section == "Upgrades":
 		return "research"
-	if section == "Railgun" or section == "Missiles" or section == "Laser" or section == "Tesla" or section == "Drones" or section == "Flame":
+	if section == "Railgun" or section == "Missiles" or section == "Laser" or section == "Tesla" or section == "Drones" or section == "Pulse":
 		return "weapons"
 	return "enemies"
 

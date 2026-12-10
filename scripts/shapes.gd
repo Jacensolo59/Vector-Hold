@@ -75,11 +75,10 @@ static func draw_fitout(c: CanvasItem, center: Vector2, radius: float, owned: Di
 		c.draw_arc(coil, radius * 0.16, 0, TAU, 14, AMBER, w * 0.55, true)
 		c.draw_arc(coil + Vector2(0, radius * 0.2), radius * 0.1, 0, TAU, 12, Color(AMBER, 0.75), w * 0.45, true)
 		c.draw_line(coil + Vector2(-radius * 0.05, radius * 0.05), coil + Vector2(radius * 0.08, -radius * 0.16), AMBER, w * 0.4, true)
-	if owned.get("flame", false):
-		var mouth := center + Vector2(0, -radius * 0.22)
-		c.draw_line(mouth + Vector2(-radius * 0.22, radius * 0.12), mouth + Vector2(-radius * 0.42, -radius * 0.34), Color(DANGER, 0.9), w * 0.7, true)
-		c.draw_line(mouth + Vector2(radius * 0.22, radius * 0.12), mouth + Vector2(radius * 0.42, -radius * 0.34), Color(DANGER, 0.9), w * 0.7, true)
-		c.draw_line(mouth + Vector2(-radius * 0.22, radius * 0.12), mouth + Vector2(radius * 0.22, radius * 0.12), Color(DANGER, 0.55), w * 0.45, true)
+	if owned.get("pulse", false):
+		var mouth := center + Vector2(0, -radius * 0.35)
+		c.draw_arc(mouth, radius * 0.22, PI * 1.15, PI * 1.85, 8, Color(CYAN, 0.9), w * 0.55, true)
+		c.draw_arc(mouth + Vector2(0, -radius * 0.16), radius * 0.38, PI * 1.2, PI * 1.8, 8, Color(CYAN, 0.55), w * 0.4, true)
 	if owned.get("drone", false):
 		_drone_bay(c, center + Vector2(-radius * 0.58, radius * 0.08), radius, w)
 		_drone_bay(c, center + Vector2(radius * 0.58, radius * 0.08), radius, w)
@@ -170,16 +169,11 @@ static func weapon_icon(c: CanvasItem, center: Vector2, radius: float, kind: Str
 			]), col, w * 0.8, true)
 			c.draw_arc(center + Vector2(-radius * 0.34, radius * 0.02), radius * 0.16, 0, TAU, 10, col, w * 0.7, true)
 			c.draw_arc(center + Vector2(radius * 0.34, radius * 0.02), radius * 0.16, 0, TAU, 10, col, w * 0.7, true)
-		"flame":
-			var fire := DANGER if active else col
-			c.draw_polyline(PackedVector2Array([
-				center + Vector2(0, radius * 0.5),
-				center + Vector2(-radius * 0.12, radius * 0.05),
-				center + Vector2(0, -radius * 0.15),
-				center + Vector2(radius * 0.12, radius * 0.05),
-				center + Vector2(0, radius * 0.5),
-			]), col, w, true)
-			c.draw_arc(center + Vector2(0, -radius * 0.05), radius * 0.42, PI * 1.2, PI * 1.8, 8, fire, w, true)
+		"pulse":
+			var wave := CYAN if active else col
+			c.draw_arc(center + Vector2(0, radius * 0.28), radius * 0.34, PI * 1.15, PI * 1.85, 8, wave, w, true)
+			c.draw_arc(center + Vector2(0, radius * 0.02), radius * 0.5, PI * 1.2, PI * 1.8, 8, wave, w * 0.75, true)
+			c.draw_arc(center + Vector2(0, -radius * 0.28), radius * 0.66, PI * 1.25, PI * 1.75, 8, wave, w * 0.55, true)
 		"ship":
 			c.draw_polyline(PackedVector2Array([
 				center + Vector2(0, -radius * 0.62),

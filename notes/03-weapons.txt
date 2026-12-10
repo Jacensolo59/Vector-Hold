@@ -3,12 +3,12 @@ WEAPONS
 During a match the weapons sit in a box at the bottom left. HIDE closes it.
 Tap a fitted weapon to see its live damage, rate, and range, and to choose
 what it shoots: CLOSE, FAR, WEAK, STRONG, FIRST (nearest the hull), or THREAT.
-The flamethrower has no single target. It burns every ship in its cone.
+The pulse cannon has no single target. It covers the lane.
 The choice is saved.
 
 You start a match with the railgun only. Other weapons are offered as upgrade cards
 once your act level has unlocked them. Buying one mounts it on the hull: missile
-pods on the wings, a laser spine, tesla coils, flame nozzles, and drone bays.
+pods on the wings, a laser spine, tesla coils, a pulse emitter, and drone bays.
 The rail barrel is always there. Order follows the design document:
 
   Act 1  Railgun, always
@@ -16,7 +16,7 @@ The rail barrel is always there. Order follows the design document:
   Act 3  Laser
   Act 4  Tesla
   Act 5  Drones
-  Act 6  Flamethrower
+  Act 6  Pulse cannon
 
 Change unlock.* if you want them earlier.
 
@@ -42,9 +42,11 @@ MISSILES
   per rank, from 1 up to 4. They share one reload. A shot that cuts sideways is slowed so it crosses
   the screen at that same pace. The lane is wide on screen and very tall in
   the world, so an unpaced sideways shot looked much faster.
-  Homing guidance locks the ship they were fired at. They steer onto
-  where it will be, and turn harder while it slides across their nose. They do
-  not explode on a different ship along the way. Split missiles use the same
+  Homing guidance locks one ship per missile. A volley splits across different
+  ships, and so do the split missiles. They do not share a target, including
+  missiles already in the air. If there are fewer free ships than missiles, the
+  extras are not fired. They steer onto where their own ship will be, and turn
+  harder while it slides across their nose. They do not explode on a different ship along the way. Split missiles use the same
   speed and the same guidance. Damage falls off from 100% at the center to the
   edge fraction (25% until missile-edge research raises it).
   "Good against tanks" is why they aim at the highest hull in range.
@@ -77,12 +79,15 @@ DRONES
   Overlapping an enemy still chews their hull. Downed drones relaunch from the ship after drone.respawn seconds.
   The missile upgrade is separate. See the upgrades note.
 
-FLAMETHROWER
-  Damage 6 + 0.15 per level every 0.25 seconds to every ship in the cone
-  Range starts at 1000. Reach research adds 40 per rank, up to 15 ranks.
-  The match upgrade still adds 500 and is capped at 2500.
-  The base cone angle is flame.half_angle (0.30 radians). That angle is a fill.
-  It only reaches forward.
+PULSE CANNON
+  Damage 4 + 0.12 per level, once, the moment the wave first touches a ship
+  The wave is as wide as the lane and 750 long. Length research adds 40 per
+  rank, up to 15. The match upgrade adds 250, three times. It never passes 2500.
+  It moves up the lane at 500.
+  Ships inside it move 10% slower. Drag research raises that base, up to 25%.
+  The match upgrade adds another 5% per rank, five ranks, and the total stops at 50%.
+  A new wave does not start while one is still on the field. The 2.4 second
+  reload still applies if the lane clears sooner.
 
 Overclock, an extra card when the upgrade pool is thin, speeds every weapon's timer.
 It does not raise damage.

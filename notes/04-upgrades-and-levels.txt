@@ -27,9 +27,9 @@ MAIN CHARACTER / RAILGUN
 MISSILES
   Larger AoE     +15% explosion radius per rank. Safety cap 8 ranks (upgrades.missile_aoe_max).
   Faster reload  -0.55 seconds per rank, max 3, and never below 1.6 seconds.
-  Split          on impact, +2 missiles per rank, max 3 ranks. Each one homes like a normal
-                 missile. They use the same speed as the missile that split.
-                 They are a little smaller, deal 50%, and do not split again.
+  Split          on impact, +2 missiles per rank, max 3 ranks. Each one locks a different
+                 ship from the impact and from every other missile still in the air.
+                 They use the same speed. They are a little smaller, deal 50%, and do not split again.
 
 LASER
   Attack faster  each rank multiplies the tick interval by 0.92, max 4 ranks.
@@ -50,9 +50,10 @@ DRONES
   More drones           +1 drone per rank, max 3
   Drone missiles        +1 missile per rank per drone, max 2, 75% of a drone shot, 2 second reload
 
-FLAMETHROWER
-  Range          +500 per rank, hard cap 2500
-  Damage         +15% per rank, max 4
-  Fire width     +10% cone per rank, max 3
+PULSE CANNON
+  Heavier Pulse   +15% damage per rank, max 4. The hit is still once, on first contact.
+  Longer Wave     +250 length per rank, max 3. Hard cap 2500, counting research.
+  Heavier Wake    +5% slow per rank, max 5. This adds on top of the base slow.
 
+The wave is as wide as the lane. Length starts at 750 and it moves up the lane at 500.
 Ranks reset every match. Research does not.

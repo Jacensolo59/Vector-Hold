@@ -113,3 +113,14 @@ Spawn spacing starts at 0.72s and tightens slowly, never faster than spawn_inter
 Alive ships are capped by waves.max_alive so a typo in the console cannot freeze the tab.
 
 The DEV console can spawn one of each type into the current round immediately.
+
+HOSTILES
+The far-right mark on the main screen opens one tab, ENEMIES.
+Each box is the same outline used in a match. Hover or click it.
+Kills are the lifetime total, saved when a run ends.
+The circle is worth 0.10 score. Harder ships are worth more, up the same order
+as the grid: circle, triangle, mine, cross, diamond, chevron, rectangle, square, hex.
+Kills of one kind add 0.1% damage against that kind only, and it stops at 10%.
+An easy ship asks for more kills per step than a hard one.
+Each later step costs 32% more kills than the step before it.
+

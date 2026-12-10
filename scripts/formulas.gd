@@ -108,3 +108,113 @@ static func act_progress(total_xp: float, base: float, per_level: float) -> Dict
 		remain -= need
 		level += 1
 	return {"level": level, "into": remain, "need": xp_needed(base, per_level, level)}
+
+
+const HOSTILE_GROW := 1.32
+const HOSTILE_STEP := 0.001
+const HOSTILE_CAP_STEPS := 100
+
+
+static func hostile_kinds() -> Array:
+	return ["circle", "triangle", "mine", "cross", "diamond", "chevron", "rect", "square", "hex"]
+
+
+static func hostile_index(kind: String) -> int:
+	match kind:
+		"triangle":
+			return 1
+		"mine":
+			return 2
+		"cross":
+			return 3
+		"diamond":
+			return 4
+		"chevron":
+			return 5
+		"rect":
+			return 6
+		"square":
+			return 7
+		"hex":
+			return 8
+	return 0
+
+
+static func hostile_name(kind: String) -> String:
+	match kind:
+		"rect":
+			return "Rectangle"
+		"hex":
+			return "Hex"
+		_:
+			return kind.capitalize()
+
+
+static func hostile_role(kind: String) -> String:
+	match kind:
+		"circle":
+			return "Basic"
+		"triangle":
+			return "Fast"
+		"mine":
+			return "Timed blast"
+		"cross":
+			return "Support"
+		"diamond":
+			return "Splitter"
+		"chevron":
+			return "Guard"
+		"rect":
+			return "Ranged"
+		"square":
+			return "Tank"
+		"hex":
+			return "Boss"
+	return ""
+
+
+static func hostile_score(kind: String) -> float:
+	# The circle is 0.10. Each step up the ladder is worth more.
+	return snappedf(0.10 * pow(1.45, float(hostile_index(kind))), 0.01)
+
+
+static func hostile_base_kills(kind: String) -> int:
+	match kind:
+		"triangle":
+			return 32
+		"mine":
+			return 26
+		"cross":
+			return 20
+		"diamond":
+			return 15
+		"chevron":
+			return 11
+		"rect":
+			return 8
+		"square":
+			return 6
+		"hex":
+			return 3
+	return 40
+
+
+static func hostile_stage_cost(kind: String, stage: int) -> int:
+	var grown := float(hostile_base_kills(kind)) * pow(HOSTILE_GROW, float(maxi(stage, 0)))
+	return maxi(int(round(grown)), 1)
+
+
+static func hostile_state(kills: int, kind: String) -> Dictionary:
+	var steps := 0
+	var left := maxi(kills, 0)
+	while steps < HOSTILE_CAP_STEPS:
+		var cost := hostile_stage_cost(kind, steps)
+		if left < cost:
+			return {"steps": steps, "into": left, "need": cost, "capped": false}
+		left -= cost
+		steps += 1
+	return {"steps": HOSTILE_CAP_STEPS, "into": 0, "need": 0, "capped": true}
+
+
+static func hostile_bonus(kills: int, kind: String) -> float:
+	return float(int(hostile_state(kills, kind)["steps"])) * HOSTILE_STEP

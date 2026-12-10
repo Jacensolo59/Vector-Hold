@@ -5,15 +5,24 @@ Touch and mouse both press the same buttons. Targets are at least 44 pixels tall
 
 Main screen
   The name sits at the top. The version is the small line under it.
-  A box at the top left holds the act bar, gold, and best round.
-  DEPLOY, RESEARCH, and FIELD NOTES are the smaller buttons under the ship.
+  A square portrait sits at the top left. Tap it for the act screen:
+  the portrait can be changed, the pilot name can be changed, and the act
+  bar shows progress toward the next act. Gold, best round, feat points, and
+  the lifetime score are on that screen too. RUNS keeps the best match and
+  the ten best matches, with the same stats as the end of a run.
+  The referral box shows a 15 digit code and a copy button. A code entered
+  there is stored only. It does nothing in a match.
+  DEPLOY sits under the ship.
+  RESEARCH, FEATS, COMBOS, and ALLIANCE are square marks grouped along the bottom:
+  a flask, a medal, two linked rings, and a pennant. HOSTILES is the square
+  on the far right, with a gap between it and the pennant. It opens the enemy tab.
   DEV and SET sit at the right of that top row. SET is volume, shake, and erase.
 
 During a run
   The field fills the screen down to the weapon tray.
   Hull, round, gold, match XP, and act XP sit in a clear box at the top left.
   That box is only a readout. It does not cover the field as its own row.
-  SET or Esc    pause. The button stays at the top right. Resume, read notes, or abandon.
+  SET or Esc    pause. The button stays at the top right. Resume or abandon.
                 Abandon keeps gold already banked.
   HIDE WEAPONS  slides the weapon tray down so the field gets taller.
                 The ship icon and weapon glyphs sit on that tray, one side each,
@@ -27,7 +36,7 @@ Keyboard
 
 Sound is synthesized and starts after the first tap or click, which mobile
 requires. Railgun is a crack, missiles a whoosh, laser a clean pulse, tesla
-a buzz with pops, the flamethrower a roar, and drones a short chirp.
+a buzz with pops, the pulse cannon a low whoomp, and drones a short chirp.
 The volume slider is in Settings, and again on the pause screen during a run.
 Minus and plus step it by 5%. 0% mutes. Turn screen shake off there if you prefer a still camera.
 

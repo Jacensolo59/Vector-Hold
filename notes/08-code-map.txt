@@ -8,7 +8,7 @@ does not dump a huge delta when you come back.
 
 _simulate order
   1. Spawn from the round queue, or finish the between-round wait
-  2. Weapon cooldowns: rail, missile, tesla, laser, flame
+  2. Weapon cooldowns: rail, missile, tesla, laser, pulse
   3. Projectiles. Split missiles born this step wait until the next one.
   4. Drones
   5. Enemy movement, rectangle shots, melee rams
@@ -17,8 +17,10 @@ _simulate order
   8. If the queue is empty and nobody is alive, start the between-round timer
 
 Damage path
-  deal() applies a chevron block, then conductive if the ship is stunned,
-  then shred, then formulas.mitigate. kill_enemy banks gold and both kinds of XP.
+  deal() applies a chevron block, then shreds defense, then conductive if the
+  ship is stunned, then a rail crit, then the hostile bonus for that ship,
+  then formulas.mitigate. The bonus is 0.1% per step of lifetime kills of that
+  kind, capped at 10%. kill_enemy banks gold and both kinds of XP.
   A diamond splits into two small circles. An armed mine keeps its fuse.
   A laser kill with the explode rank hurts neighbors with cause "explode".
   hurt() is the only way the player hull drops. God mode returns immediately.
@@ -46,6 +48,11 @@ UI
 Save files
   Written with FileAccess to user:// which Godot maps to browser storage in the
   web export and to the app data folder in a native export.
+  alliances.gd keeps the roster, points, ranks, upgrades, and weekly boss
+  in user://alliances.json. The profile stores the pilot id, callsign, and tag.
+  A match reads the alliance damage, hull, and defense bonuses.
+  referrals.gd keeps a redeemed code in user://referrals.json. The 15 digit
+  code itself is on the profile. A match does not read it.
 
 If you change a formula, run scripts/self_test.gd headless before you trust it.
 The test does not start a match. It only checks numbers and that this notes

@@ -49,8 +49,10 @@ func _draw() -> void:
 			_grip(center, radius, col, accent, w)
 		"drone_wing":
 			_wing(center, radius, col, accent, w)
-		"flame_reach":
+		"pulse_length":
 			_reach(center, radius, col, accent, w)
+		"pulse_drag":
+			_drag(center, radius, col, accent, w)
 		"hull":
 			_plate(center, radius, col, w)
 		"ship_hull":
@@ -149,6 +151,12 @@ func _wing(center: Vector2, radius: float, col: Color, accent: Color, w: float) 
 		center + Vector2(0, -radius * 0.15),
 	]), col, w * 0.8, true)
 	draw_arc(center, radius * 0.55, PI * 1.15, PI * 1.85, 12, accent, w, true)
+
+
+func _drag(center: Vector2, radius: float, col: Color, accent: Color, w: float) -> void:
+	draw_line(center + Vector2(-radius * 0.45, radius * 0.2), center + Vector2(radius * 0.45, radius * 0.2), col, w, true)
+	draw_line(center + Vector2(-radius * 0.28, -radius * 0.05), center + Vector2(radius * 0.28, -radius * 0.05), accent, w, true)
+	draw_line(center + Vector2(-radius * 0.12, -radius * 0.32), center + Vector2(radius * 0.12, -radius * 0.32), accent, w * 0.8, true)
 
 
 func _reach(center: Vector2, radius: float, col: Color, accent: Color, w: float) -> void:

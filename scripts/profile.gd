@@ -26,6 +26,14 @@ var fitted_all: bool = false
 var scraped: bool = false
 var recent_feats: Array = []
 var combos: Array = []
+var callsign: String = "Pilot"
+var pilot_id: String = ""
+var alliance_tag: String = ""
+var avatar: int = 0
+var referral_code: String = ""
+var score_total: float = 0.0
+var runs: Array = []
+var event_loadout: bool = false
 
 var act_level: int = 1
 var act_into: float = 0.0
@@ -39,12 +47,60 @@ func _ready() -> void:
 
 
 func weapon_unlocked(id: String) -> bool:
+	if event_loadout and id in ["rail", "missile", "laser", "tesla", "drone", "pulse"]:
+		return true
 	if id == "rail":
 		return true
 	return act_level >= int(Balance.getv("unlock." + id))
 
 
+func ensure_pilot() -> void:
+	if pilot_id != "":
+		return
+	pilot_id = "%d-%d" % [int(Time.get_unix_time_from_system()), randi() % 1000000]
+	save()
+
+
+func ensure_referral() -> void:
+	if _referral_ok(referral_code):
+		return
+	var out := ""
+	for _i in 15:
+		out += str(randi() % 10)
+	referral_code = out
+	save()
+
+
+func _referral_ok(code: String) -> bool:
+	if code.length() != 15:
+		return false
+	for i in code.length():
+		var ch := code.substr(i, 1)
+		if ch < "0" or ch > "9":
+			return false
+	return true
+
+
+func avatar_path() -> String:
+	return "res://avatars/pilot_%02d.jpg" % clampi(avatar, 0, 5)
+
+
+func set_avatar(index: int) -> void:
+	avatar = clampi(index, 0, 5)
+	save()
+
+
+func set_callsign(raw: String) -> void:
+	var sign := Alliances.clean_text(raw, Alliances.CALLSIGN_MAX)
+	callsign = sign if sign != "" else "Pilot"
+	save()
+	if alliance_tag != "":
+		Alliances.sync_self()
+
+
 func research_rank(track: String) -> int:
+	if event_loadout:
+		return research_cap(track)
 	return int(research.get(track, 0))
 
 
@@ -61,7 +117,8 @@ func research_cap(track: String) -> int:
 		"laser_focus": "research.focus_cap",
 		"tesla_grip": "research.grip_cap",
 		"drone_wing": "research.wing_cap",
-		"flame_reach": "research.flame_cap",
+		"pulse_length": "research.length_cap",
+		"pulse_drag": "research.drag_cap",
 		"hull": "research.plate_cap",
 		"salvage": "research.salvage_cap",
 		"ship_hull": "research.bulk_cap",
@@ -104,7 +161,8 @@ func research_cost(track: String) -> int:
 			"laser_focus": "research.focus_start",
 			"tesla_grip": "research.grip_start",
 			"drone_wing": "research.wing_start",
-			"flame_reach": "research.flame_start",
+			"pulse_length": "research.length_start",
+			"pulse_drag": "research.drag_start",
 			"hull": "research.plate_start",
 			"salvage": "research.salvage_start",
 			"ship_hull": "research.bulk_start",
@@ -134,8 +192,8 @@ func track_unlocked(track: String) -> bool:
 			return weapon_unlocked("tesla")
 		"drone", "drone_wing":
 			return weapon_unlocked("drone")
-		"flame", "flame_reach":
-			return weapon_unlocked("flame")
+		"pulse", "pulse_length", "pulse_drag":
+			return weapon_unlocked("pulse")
 	return false
 
 
@@ -199,8 +257,8 @@ func aim_for(weapon_id: String) -> String:
 			fallback = "strongest"
 		"drone":
 			fallback = "closest"
-		"flame":
-			fallback = "cone"
+		"pulse":
+			fallback = "threat"
 	var stored := str(aim.get(weapon_id, fallback))
 	if stored in ["closest", "furthest", "weakest", "strongest", "first", "threat", "cone"]:
 		return stored
@@ -272,8 +330,12 @@ func drone_defense() -> float:
 	return float(Balance.getv("drone.defense")) + float(Balance.getv("research.wing_def")) * float(research_rank("drone_wing"))
 
 
-func flame_research() -> float:
-	return float(Balance.getv("research.flame_per")) * float(research_rank("flame_reach"))
+func pulse_length_bonus() -> float:
+	return float(Balance.getv("research.length_per")) * float(research_rank("pulse_length"))
+
+
+func pulse_drag_bonus() -> float:
+	return float(Balance.getv("research.drag_per")) * float(research_rank("pulse_drag"))
 
 
 func plate_hull() -> float:
@@ -375,7 +437,7 @@ func next_unlock_label() -> String:
 		["laser", "Laser"],
 		["tesla", "Tesla"],
 		["drone", "Drones"],
-		["flame", "Flamethrower"],
+		["pulse", "Pulse cannon"],
 	]
 	for entry in order:
 		if not weapon_unlocked(entry[0]):
@@ -406,6 +468,10 @@ func life_kill_total() -> int:
 	return total
 
 
+func hostile_bonus(kind: String) -> float:
+	return Formulas.hostile_bonus(int(life_kills.get(kind, 0)), kind)
+
+
 func toggle_combo(id: String) -> void:
 	if combos.has(id):
 		combos.erase(id)
@@ -427,8 +493,34 @@ func record_run(report: Dictionary) -> void:
 		fitted_all = true
 	if bool(report.get("low_hull", false)):
 		scraped = true
+	var score := _score_of(kills)
+	score_total = snappedf(score_total + score, 0.01)
+	runs.append({
+		"round": int(report.get("round", 0)),
+		"level": int(report.get("level", 1)),
+		"kills_n": int(report.get("kills_n", 0)),
+		"gold": int(report.get("gold", 0)),
+		"hull_lost": int(report.get("hull_lost", 0)),
+		"score": score,
+		"kills": kills.duplicate(),
+		"damage": damage.duplicate(),
+	})
+	runs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if float(a.get("score", 0.0)) == float(b.get("score", 0.0)):
+			return int(a.get("round", 0)) > int(b.get("round", 0))
+		return float(a.get("score", 0.0)) > float(b.get("score", 0.0))
+	)
+	if runs.size() > 10:
+		runs.resize(10)
 	save()
 	sync_feats()
+
+
+func _score_of(kills: Dictionary) -> float:
+	var total := 0.0
+	for kind in kills:
+		total += Formulas.hostile_score(str(kind)) * float(kills[kind])
+	return snappedf(total, 0.01)
 
 
 func sync_feats() -> void:
@@ -465,6 +557,8 @@ func reset_progress() -> void:
 	fitted_all = false
 	scraped = false
 	recent_feats = []
+	score_total = 0.0
+	runs = []
 	_recompute_act()
 	save()
 
@@ -491,6 +585,13 @@ func save() -> void:
 		"fitted_all": fitted_all,
 		"scraped": scraped,
 		"combos": combos,
+		"callsign": callsign,
+		"pilot_id": pilot_id,
+		"alliance_tag": alliance_tag,
+		"avatar": avatar,
+		"referral_code": referral_code,
+		"score_total": score_total,
+		"runs": runs,
 	}
 	var file := FileAccess.open("user://profile.json", FileAccess.WRITE)
 	if file:
@@ -524,12 +625,28 @@ func _load() -> void:
 	var stored_combos = parsed.get("combos", [])
 	if typeof(stored_combos) == TYPE_ARRAY:
 		combos = stored_combos
+	callsign = str(parsed.get("callsign", "Pilot"))
+	pilot_id = str(parsed.get("pilot_id", ""))
+	alliance_tag = str(parsed.get("alliance_tag", ""))
+	avatar = clampi(int(parsed.get("avatar", 0)), 0, 5)
+	referral_code = str(parsed.get("referral_code", ""))
+	score_total = float(parsed.get("score_total", 0.0))
+	runs = []
+	var stored_runs = parsed.get("runs", [])
+	if typeof(stored_runs) == TYPE_ARRAY:
+		for item in stored_runs:
+			if typeof(item) == TYPE_DICTIONARY:
+				runs.append(item)
+		if runs.size() > 10:
+			runs.resize(10)
 	var stored_feats = parsed.get("feats", {})
 	if typeof(stored_feats) == TYPE_DICTIONARY:
 		feats = stored_feats
 	var stored_kills = parsed.get("life_kills", {})
 	if typeof(stored_kills) == TYPE_DICTIONARY:
 		life_kills = stored_kills
+	if score_total <= 0.0 and not life_kills.is_empty():
+		score_total = _score_of(life_kills)
 	var stored_damage = parsed.get("life_damage", {})
 	if typeof(stored_damage) == TYPE_DICTIONARY:
 		life_damage = stored_damage
@@ -542,6 +659,12 @@ func _load() -> void:
 	var stored = parsed.get("research", {})
 	if typeof(stored) == TYPE_DICTIONARY:
 		research = stored
+		if research.has("flame") and not research.has("pulse"):
+			research["pulse"] = research["flame"]
+		if research.has("flame_reach") and not research.has("pulse_length"):
+			research["pulse_length"] = research["flame_reach"]
+		research.erase("flame")
+		research.erase("flame_reach")
 
 
 func _recompute_act() -> void:

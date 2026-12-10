@@ -68,12 +68,9 @@ func _draw() -> void:
 				continue
 			var tint: Color = spec[2]
 			_ring(player, minf(float(Balance.getv(str(spec[1]))), cap), Color(tint, float(spec[3])))
-		if battle.owned.get("flame", false):
-			_ring(player, battle.flame_reach(), Color(UIKit.DANGER, 0.35))
 		if battle.owned.get("drone", false):
 			_ring(player, minf(float(Balance.getv("drone.detect")), cap), Color(UIKit.CYAN, 0.18))
-	if battle.flame_on:
-		_draw_flame(player)
+	_draw_pulses()
 	if battle.laser_on:
 		var muzzle := Shapes.muzzle_point(_to(player), ScreenFit.ship_radius(size))
 		var tip := _to(battle.laser_end)
@@ -173,9 +170,19 @@ func _draw() -> void:
 			var pulse: float = 0.75 + 0.25 * absf(sin(float(battle.clock) * 10.0))
 			draw_arc(center, radius * (1.3 + pulse * 0.35), 0, TAU, 18, Color(1.0, 0.45, 0.2, pulse), maxf(1.2, 1.6 * s), true)
 		Shapes.draw_enemy(self, e.kind, center, radius, col)
+		if e.event_boss:
+			var w := radius * 2.8
+			var ratio: float = battle._event_bar()
+			var bar := center + Vector2(-w * 0.5, -radius - 16.0 * s)
+			draw_line(bar, bar + Vector2(w, 0), Color(1, 1, 1, 0.18), maxf(2.0, 4.0 * s), true)
+			draw_line(bar, bar + Vector2(w * ratio, 0), UIKit.AMBER, maxf(2.0, 4.0 * s), true)
+			var dmg := str(int(battle.event_damage))
+			var dmg_size := int(round(13.0 * s))
+			var dmg_w := UIKit.font_mono().get_string_size(dmg, HORIZONTAL_ALIGNMENT_LEFT, -1, dmg_size).x
+			draw_string(UIKit.font_mono(), center + Vector2(-dmg_w * 0.5, -radius - 22.0 * s), dmg, HORIZONTAL_ALIGNMENT_LEFT, -1, dmg_size, UIKit.AMBER)
 		if Balance.show_hitboxes:
 			Shapes.draw_hitbox(self, kind, center, radius)
-		if e.hp < e.hp_max:
+		if e.hp < e.hp_max and not e.event_boss:
 			var w := radius * 2.2
 			var ratio := clampf(e.hp / e.hp_max, 0.0, 1.0)
 			var bar := center + Vector2(-w * 0.5, -radius - 7.0 * s)
@@ -279,24 +286,15 @@ func _ring(origin: Vector2, radius: float, color: Color) -> void:
 	draw_polyline(pts, color, maxf(1.0, _px), true)
 
 
-func _draw_flame(player: Vector2) -> void:
-	var reach: float = battle.flame_reach()
-	var half: float = battle.flame_half_angle()
-	var forward := -PI * 0.5
-	var origin := Shapes.muzzle_point(_to(player), ScreenFit.ship_radius(size))
-	for i in 11:
-		var t := float(i) / 10.0
-		var ang := forward + lerpf(-half, half, t)
-		var wobble := sin(float(battle.clock) * 16.0 + float(i) * 1.3) * 0.05
-		var tip := _to(player + Vector2(cos(ang + wobble), sin(ang + wobble)) * reach)
-		var hot := 1.0 - absf(t - 0.5) * 1.4
-		draw_line(origin, tip, Color(1.0, 0.28 + hot * 0.25, 0.08, 0.22 + hot * 0.18), maxf(1.4, 2.4 * _px), true)
-	for i in 5:
-		var t := float(i) / 4.0
-		var ang := forward + lerpf(-half * 0.42, half * 0.42, t)
-		var wobble := sin(float(battle.clock) * 22.0 + float(i)) * 0.04
-		var tip := _to(player + Vector2(cos(ang + wobble), sin(ang + wobble)) * reach * 0.58)
-		draw_line(origin, tip, Color(1.0, 0.82, 0.4, 0.55), maxf(1.0, 1.4 * _px), true)
+func _draw_pulses() -> void:
+	for wave in battle.pulses:
+		var top := _to(Vector2(0.0, wave.front)).y
+		var bot := _to(Vector2(0.0, wave.back)).y
+		var y0 := minf(top, bot)
+		var y1 := maxf(top, bot)
+		draw_rect(Rect2(0.0, y0, size.x, maxf(2.0, y1 - y0)), Color(0.45, 0.86, 1.0, 0.14), true)
+		draw_line(Vector2(0.0, top), Vector2(size.x, top), Color(0.75, 0.95, 1.0, 0.85), maxf(1.4, 2.2 * _px), true)
+		draw_line(Vector2(0.0, bot), Vector2(size.x, bot), Color(0.45, 0.75, 0.9, 0.35), maxf(1.0, 1.2 * _px), true)
 
 
 func _draw_space(s: float) -> void:

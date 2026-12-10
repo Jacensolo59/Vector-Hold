@@ -17,7 +17,7 @@ func _ready() -> void:
 		"missile": _missile(),
 		"laser": _laser(),
 		"tesla": _tesla(),
-		"flame": _flame(),
+		"pulse": _pulse(),
 		"drone": _drone(),
 		"hit": HIT_SOUND,
 		"hull": _hull(),
@@ -71,8 +71,8 @@ func play(kind: String) -> void:
 	match kind:
 		"laser":
 			gap = 0.12
-		"flame":
-			gap = 0.16
+		"pulse":
+			gap = 0.2
 		"drone":
 			gap = 0.07
 		"hit":
@@ -236,24 +236,20 @@ func _tesla() -> AudioStreamWAV:
 	return _wav(data)
 
 
-func _flame() -> AudioStreamWAV:
-	# A burst of fire. Ticks sit close enough to read as a roar.
-	var dur := 0.16
+func _pulse() -> AudioStreamWAV:
+	# A short pressure wave. Low, and gone before the next one.
+	var dur := 0.22
 	var count := _count(dur)
 	var data := PackedByteArray()
 	data.resize(count * 2)
-	var brown := 0.0
 	var phase := 0.0
 	for i in count:
 		var u := float(i) / float(count)
-		phase += TAU * 58.0 / float(RATE)
-		brown = clampf(brown * 0.96 + (randf() * 2.0 - 1.0) * 0.18, -1.0, 1.0)
-		var crack := 0.0
-		if randf() < 0.04:
-			crack = randf()
+		var freq := lerpf(90.0, 42.0, u)
+		phase += TAU * freq / float(RATE)
 		var env := sin(clampf(u, 0.0, 1.0) * PI)
-		var sample := (brown * 0.75 + sin(phase) * 0.2 + crack * 0.35) * env
-		_write(data, i, sample * 0.36, dur, float(i) / float(RATE))
+		var body := sin(phase) * 0.7 + sin(phase * 0.5) * 0.3
+		_write(data, i, body * env * 0.42, dur, float(i) / float(RATE))
 	return _wav(data)
 
 

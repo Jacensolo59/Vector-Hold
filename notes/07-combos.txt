@@ -1,6 +1,6 @@
 COMBOS
 
-COMBOS on the main screen is where you pick the four combos for the next run.
+The linked-rings mark at the bottom of the main screen is where you pick the four combos for the next run.
 DEPLOY will not start until four are selected. The four are saved.
 
 During a run a combo is offered like any other upgrade, and only if both of
@@ -9,13 +9,13 @@ spend the level-up pick. Each combo can be taken once.
 
   Skewer          Rail Pierce + Missile Split
   Live wire       Rail Static + Tesla Conductive
-  Cook-off        Laser Detonate + Hotter Flame
+  Cook-off        Laser Detonate + Heavier Pulse
   Relay           Laser Reflect + Tesla More Arcs
   Wing split      Drone Missiles + Missile Split
-  Wash            Wider Flame + Wider Blast
+  Wash            Longer Wave + Wider Blast
   Brand           Rail Damage + Faster Beam
   Cracked plate   Rail Damage + Wider Blast
-  Hot cage        Tesla Damage + Hotter Flame
-  Painted reload  Faster Reload + Longer Flame
-  Escort line     More Drones + Longer Flame
+  Hot cage        Tesla Damage + Heavier Pulse
+  Painted reload  Faster Reload + Longer Wave
+  Escort line     More Drones + Longer Wave
   Mirror          Drone Damage + Laser Reflect

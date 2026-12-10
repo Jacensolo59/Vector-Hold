@@ -1,6 +1,6 @@
 ACHIEVEMENTS
 
-FEATS on the main screen opens the list. POINTS on the status box is the bank.
+The medal at the bottom of the main screen opens the list. POINTS on the status box is the bank.
 
 Completing one adds its points once. The points are saved with the rest of the
 account. Nothing spends them yet. They are for special upgrades later.

@@ -1,0 +1,12 @@
+REFERRALS
+
+Each pilot has one 15 digit code, stored on the profile. It is made once and
+kept if progress is erased. The act screen shows it in groups of five. COPY
+puts the 15 digits on the clipboard, with no spaces.
+
+A code entered on that screen is saved in user://referrals.json as "redeemed".
+It cannot be your own code, and only one code can be saved. The "invited"
+list is empty until a server can say who used this pilot's code.
+
+Referrals.modifiers() is the reserved reward hook. It returns zeros. A match
+does not call it, so a referral changes nothing in a run.

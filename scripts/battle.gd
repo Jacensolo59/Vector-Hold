@@ -42,13 +42,13 @@ var banner_life: float = 0.0
 var intro_life: float = 0.0
 var muzzle_life: float = 0.0
 var space_seed: int = 1
-var flame_on: bool = false
 var laser_on: bool = false
 var laser_end: Vector2 = Vector2.ZERO
 var laser_extra: Array[Vector2] = []
 
 var enemies: Array[Enemy] = []
 var shots: Array[Shot] = []
+var pulses: Array[Pulse] = []
 var drones: Array[DroneUnit] = []
 var arcs: Array = []
 var shocks: Array = []
@@ -73,7 +73,7 @@ var _laser_id: int = -1
 var _laser_focus: float = 0.0
 var _laser_switch: float = 0.0
 var _laser_tick: float = 0.0
-var _flame_tick: float = 0.0
+var _pulse_cd: float = 0.4
 var _tray_open: bool = true
 var _field
 var _hud: PanelContainer
@@ -85,6 +85,12 @@ var _card: PanelContainer
 var _stat_label: Label
 var _inspect := ""
 var _chrome: float = -1.0
+var event_mode: bool = false
+var event_damage: float = 0.0
+var event_tier: int = 0
+var event_boss_id: int = -1
+var _event_paid: bool = false
+var _event_points: int = 0
 var _haste: float = 1.0
 var _view_cam: Dictionary = {}
 var _view_w: float = 1280.0
@@ -128,6 +134,7 @@ class Enemy:
 	var sway: float
 	var forward: float
 	var side: float
+	var event_boss: bool = false
 	var bulk: float = 1.0
 	var marked: bool = false
 	var armed: bool = false
@@ -166,6 +173,15 @@ class Shot:
 	var wing: bool = false
 
 
+class Pulse:
+	var front: float
+	var back: float
+	var speed: float
+	var dmg: float
+	var slow: float
+	var hit_ids: Array = []
+
+
 class DroneUnit:
 	var x: float
 	var y: float
@@ -185,15 +201,27 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hull_max = hull_max_now()
 	hull = hull_max
-	if not Profile.intro_seen:
+	if event_mode:
+		Profile.event_loadout = true
+		for weapon in ["missile", "laser", "tesla", "drone", "pulse"]:
+			owned[weapon] = true
+	elif not Profile.intro_seen:
 		intro_life = 8.0
 		Profile.mark_intro()
 	space_seed = randi() | 1
 	_build_ui()
 	resized.connect(_layout_chrome)
 	call_deferred("_layout_chrome")
-	call_deferred("_start_round", true)
+	if event_mode:
+		call_deferred("_start_event")
+	else:
+		call_deferred("_start_round", true)
 	Sfx.unlock()
+
+
+func _exit_tree() -> void:
+	if event_mode:
+		Profile.event_loadout = false
 
 
 func _anchor_full(node: Control) -> void:
@@ -250,25 +278,25 @@ func player_pos() -> Vector2:
 
 func hull_max_now() -> float:
 	var base := Formulas.linear_level(float(Balance.getv("player.hull")), float(Balance.getv("player.hull_per_level")), match_level)
-	return base + float(Balance.getv("player.hull_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_hull() + Profile.ship_hull()
+	return (base + float(Balance.getv("player.hull_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_hull() + Profile.ship_hull()) * Alliances.hull_mul()
 
 
 func defense_now() -> float:
 	var base := Formulas.linear_level(float(Balance.getv("player.defense")), float(Balance.getv("player.defense_per_level")), match_level)
-	return base + float(Balance.getv("player.defense_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_defense() + Profile.ship_armor()
+	return (base + float(Balance.getv("player.defense_per_act")) * float(maxi(Profile.act_level - 1, 0)) + Profile.plate_defense() + Profile.ship_armor()) * Alliances.defense_mul()
 
 
-func flame_reach() -> float:
-	return Formulas.flame_range(
-		float(Balance.getv("flame.range")) + Profile.flame_research(),
-		float(Balance.getv("flame.range_per")),
-		rank("flame_range"),
-		float(Balance.getv("flame.range_cap"))
-	)
+func pulse_length() -> float:
+	var length := float(Balance.getv("pulse.length")) + Profile.pulse_length_bonus()
+	length += float(Balance.getv("upgrades.pulse_length_per")) * float(rank("pulse_length"))
+	return minf(length, 2500.0)
 
 
-func flame_half_angle() -> float:
-	return float(Balance.getv("flame.half_angle")) * (1.0 + float(Balance.getv("flame.width_per")) * float(rank("flame_width")))
+func pulse_slow() -> float:
+	var base := float(Balance.getv("pulse.slow")) + Profile.pulse_drag_bonus()
+	base = minf(base, float(Balance.getv("pulse.slow_base_cap")))
+	base += float(Balance.getv("upgrades.pulse_slow_per")) * float(rank("pulse_slow"))
+	return clampf(base, 0.0, float(Balance.getv("pulse.slow_cap")))
 
 
 func rank(key: String) -> int:
@@ -453,7 +481,9 @@ func _simulate(dt: float) -> void:
 	_regen_hull(dt)
 	muzzle_life = maxf(0.0, muzzle_life - dt)
 	shake = move_toward(shake, 0.0, dt * 36.0)
-	if _between:
+	if event_mode:
+		pass
+	elif _between:
 		_between_t -= dt
 		if _between_t <= 0.0:
 			_between = false
@@ -471,6 +501,7 @@ func _simulate(dt: float) -> void:
 	_weapons(dt)
 	_cache_screens()
 	_projectiles(dt)
+	_pulses(dt)
 	_drones(dt)
 	_enemies(dt)
 	_tick_fuses(dt)
@@ -495,7 +526,7 @@ func _weapons(dt: float) -> void:
 		_rail_cd = _shot_interval("rail.rate", "rail.rate_per_level")
 	if owned.get("missile", false):
 		var step := dt
-		if has_combo("painted") and _any_in_flame():
+		if has_combo("painted") and _pulse_busy():
 			step *= float(Balance.getv("combos.painted_rate"))
 		_missile_cd -= step
 		if _missile_cd <= 0.0 and _try_missile():
@@ -506,7 +537,7 @@ func _weapons(dt: float) -> void:
 		if _tesla_cd <= 0.0 and _try_tesla():
 			_tesla_cd = _shot_interval("tesla.rate", "tesla.rate_per_level")
 	_laser(dt, _haste)
-	_flame(dt, _haste)
+	_pulse(dt)
 
 
 func _try_rail() -> bool:
@@ -549,17 +580,18 @@ func _rail_origin() -> Vector2:
 
 func _try_missile() -> bool:
 	var reach := _missile_reach()
-	var target := _aim_at(Profile.aim_for("missile"), _player, reach)
-	if target == null:
-		return false
 	var count := Profile.missile_count()
+	var targets := _pick_distinct(Profile.aim_for("missile"), _player, reach, count, _locked_ids())
+	if targets.is_empty():
+		return false
 	var speed := Profile.missile_speed()
 	var dmg := _damage("missile")
 	var aoe := float(Balance.getv("missile.aoe")) * pow(1.0 + float(Balance.getv("upgrades.missile_aoe_pct")), float(rank("missile_aoe")))
-	for i in count:
+	for i in targets.size():
+		var target: Enemy = targets[i]
 		var shot := Shot.new()
-		var slot := 0.5 if count <= 1 else float(i) / float(count - 1)
-		var lateral := lerpf(-42.0, 42.0, slot) if count > 1 else 0.0
+		var slot := 0.5 if targets.size() <= 1 else float(i) / float(targets.size() - 1)
+		var lateral := lerpf(-42.0, 42.0, slot) if targets.size() > 1 else 0.0
 		var origin := _player + Vector2(lateral, -18.0)
 		shot.kind = "missile"
 		shot.x = origin.x
@@ -608,8 +640,8 @@ func _try_tesla() -> bool:
 		var e: Enemy = chain[i]
 		_apply_stun(e, Formulas.stun_duration(Profile.tesla_stun(), float(Balance.getv("tesla.stun_falloff")), i, float(Balance.getv("tesla.stun_min"))))
 		deal(e, dmg, 0.0, "tesla")
-		if has_combo("hot") and _in_flame(e):
-			deal(e, _damage("flame", "upgrades.flame_damage_pct"), 0.0, "flame")
+		if has_combo("hot") and _inside_pulse(Vector2(e.x, e.y)):
+			deal(e, _damage("pulse", "upgrades.pulse_damage_pct"), 0.0, "pulse")
 		pts.append(Vector2(e.x, e.y))
 	arcs.append({"pts": pts, "life": 0.14, "kind": "tesla"})
 	Sfx.play("tesla")
@@ -670,34 +702,51 @@ func _laser(dt: float, haste: float) -> void:
 			_drone_snap(other)
 
 
-func _flame(dt: float, haste: float) -> void:
-	flame_on = owned.get("flame", false)
-	if not flame_on:
+func _pulse(dt: float) -> void:
+	if not owned.get("pulse", false):
+		pulses.clear()
 		return
-	_flame_tick += dt
-	var interval := float(Balance.getv("flame.tick")) / haste
-	if _flame_tick < interval:
+	_pulse_cd -= dt
+	if _pulse_cd > 0.0 or not pulses.is_empty() or not _any_ahead():
 		return
-	_flame_tick = 0.0
-	var reach := flame_reach()
-	var half := flame_half_angle()
-	var forward := -PI * 0.5
-	var origin := _player
-	var dmg := _damage("flame", "upgrades.flame_damage_pct")
-	var burned := false
+	var wave := Pulse.new()
+	var length := pulse_length()
+	wave.back = _player.y
+	wave.front = _player.y - length
+	wave.speed = float(Balance.getv("pulse.speed"))
+	wave.dmg = _damage("pulse", "upgrades.pulse_damage_pct")
+	wave.slow = pulse_slow()
+	wave.hit_ids = []
+	pulses.append(wave)
+	_pulse_cd = float(Balance.getv("pulse.reload")) / _haste
+	Sfx.play("pulse")
+	muzzle_life = 0.08
+
+
+func _pulses(dt: float) -> void:
+	var i := 0
+	while i < pulses.size():
+		var wave: Pulse = pulses[i]
+		wave.front -= wave.speed * dt
+		wave.back -= wave.speed * dt
+		for e in enemies:
+			if e.gone or wave.hit_ids.has(e.id):
+				continue
+			if not _wave_covers(wave, e.x, e.y):
+				continue
+			wave.hit_ids.append(e.id)
+			deal(e, wave.dmg, 0.0, "pulse")
+		if wave.back < 0.0:
+			pulses.remove_at(i)
+		else:
+			i += 1
+
+
+func _any_ahead() -> bool:
 	for e in enemies:
-		if e.gone or not _in_front(e.y):
-			continue
-		var rel := Vector2(e.x, e.y) - origin
-		var dist := rel.length()
-		if dist > reach or dist < 1.0:
-			continue
-		if absf(angle_difference(forward, rel.angle())) <= half:
-			deal(e, dmg, 0.0, "flame")
-			burned = true
-	if burned:
-		Sfx.play("flame")
-		muzzle_life = 0.08
+		if not e.gone and _in_front(e.y):
+			return true
+	return false
 
 
 func _projectiles(dt: float) -> void:
@@ -788,14 +837,15 @@ func _predict_enemy(e: Enemy, t: float) -> Vector2:
 	var wobble := e.wobble
 	var margin := 40.0
 	var holding := e.weapon_range > 1.0 and (_player.y - y) <= e.weapon_range
-	var rate := 0.35 if holding else 1.0
+	var drag := _pulse_drag(e)
+	var rate := (0.35 if holding else 1.0) * drag
 	var steps := mini(maxi(int(ceil(t / 0.05)), 1), 32)
 	var step_dt := t / float(steps)
 	for _i in steps:
 		wobble += step_dt * 0.7 * rate
 		var desired := clampf(e.lane + sin(wobble) * e.sway, margin, _width - margin)
 		var delta := desired - x
-		var step := e.side * step_dt
+		var step := e.side * step_dt * drag
 		if absf(delta) <= step:
 			x = desired
 		else:
@@ -803,10 +853,10 @@ func _predict_enemy(e: Enemy, t: float) -> Vector2:
 		x = clampf(x, margin, _width - margin)
 		if holding:
 			continue
-		y += e.forward * step_dt
+		y += e.forward * step_dt * drag
 		if e.weapon_range > 1.0 and (_player.y - y) <= e.weapon_range:
 			holding = true
-			rate = 0.35
+			rate = 0.35 * drag
 	return Vector2(x, y)
 
 
@@ -881,10 +931,39 @@ func _missile_target(shot: Shot) -> Enemy:
 	var target := _by_id(shot.target_id)
 	if target != null and not target.gone and _in_front(target.y):
 		return target
+	var skip := _locked_ids(shot)
 	var reach := maxf(80.0, shot.max_range - shot.traveled)
-	target = _aim_at(Profile.aim_for("missile"), Vector2(shot.x, shot.y), reach)
-	shot.target_id = target.id if target != null else -1
-	return target
+	var picks := _pick_distinct(Profile.aim_for("missile"), Vector2(shot.x, shot.y), reach, 1, skip)
+	if picks.is_empty():
+		shot.target_id = -1
+		return null
+	shot.target_id = picks[0].id
+	return picks[0]
+
+
+func _locked_ids(except: Shot = null) -> Dictionary:
+	var skip := {}
+	for other in shots:
+		if other == except or other.life < 0.0 or other.kind != "missile" or other.target_id < 0:
+			continue
+		skip[other.target_id] = true
+	return skip
+
+
+func _pick_distinct(mode: String, origin: Vector2, reach: float, count: int, skip: Dictionary) -> Array:
+	var pool: Array = []
+	for e in enemies:
+		if e.gone or skip.has(e.id) or not _in_front(e.y):
+			continue
+		if origin.distance_to(Vector2(e.x, e.y)) > reach:
+			continue
+		pool.append(e)
+	pool.sort_custom(func(a: Enemy, b: Enemy) -> bool:
+		return _aim_score(mode, a, origin, Vector2(a.x, a.y)) > _aim_score(mode, b, origin, Vector2(b.x, b.y))
+	)
+	if pool.size() > count:
+		pool.resize(count)
+	return pool
 
 
 func _missile_reached(shot: Shot, target: Enemy, prev: Vector2, pos: Vector2) -> bool:
@@ -896,27 +975,30 @@ func _missile_reached(shot: Shot, target: Enemy, prev: Vector2, pos: Vector2) ->
 func _spawn_child(shot: Shot, direct: Enemy, extra: int, dmg: float, radius: float, kind: String, forced: Array = []) -> void:
 	var reach := shot.max_range if kind == "drone_missile" else _missile_reach()
 	var origin := Vector2(shot.x, shot.y)
-	var avoid := direct.id if direct != null else -1
-	var pool: Array = forced
-	if pool.is_empty():
-		pool = _nearest_list(origin, extra, reach, avoid)
-		if pool.is_empty():
-			var fallback := _nearest(origin, reach)
-			if fallback != null:
-				pool.append(fallback)
-	for i in extra:
+	var taken := _locked_ids(shot)
+	if direct != null:
+		taken[direct.id] = true
+	var use: Array = []
+	for ship in forced:
+		if use.size() >= extra:
+			break
+		if ship == null or ship.gone or taken.has(ship.id):
+			continue
+		use.append(ship)
+		taken[ship.id] = true
+	if use.size() < extra:
+		for e in _pick_distinct(Profile.aim_for("missile"), origin, reach, extra - use.size(), taken):
+			use.append(e)
+	for tgt in use:
 		var child := Shot.new()
 		child.kind = kind
 		child.x = origin.x
 		child.y = origin.y
-		var tgt: Enemy = pool[i % pool.size()] if not pool.is_empty() else null
-		if tgt != null:
-			child.target_id = tgt.id
-			child.ang = (Vector2(tgt.x, tgt.y) - origin).angle() + randf_range(-0.2, 0.2)
-		else:
-			child.ang = -PI * 0.5 + randf_range(-0.35, 0.35)
+		var ship: Enemy = tgt
+		child.target_id = ship.id
+		child.ang = (Vector2(ship.x, ship.y) - origin).angle()
 		if sin(child.ang) >= -0.05:
-			child.ang = -PI * 0.5 + randf_range(-0.4, 0.4)
+			child.ang = -PI * 0.5
 		child.cruise = shot.cruise if shot.cruise > 0.0 else Profile.missile_speed()
 		child.speed = child.cruise
 		child.max_range = reach
@@ -942,7 +1024,7 @@ func _detonate(shot: Shot, direct: Enemy) -> void:
 		return
 	var radius := shot.aoe if shot.aoe > 1.0 else float(Balance.getv("missile.aoe"))
 	var edge := Profile.missile_edge()
-	var wash := has_combo("wash") and _point_in_flame(Vector2(shot.x, shot.y))
+	var wash := has_combo("wash") and _inside_pulse(Vector2(shot.x, shot.y))
 	var skewer_hit := direct != null and _skewer_ids.has(direct.id)
 	for e in enemies:
 		if e.gone or not _in_front(e.y):
@@ -951,7 +1033,7 @@ func _detonate(shot: Shot, direct: Enemy) -> void:
 		if dist > radius:
 			continue
 		var mul := lerpf(1.0, edge, dist / maxf(radius, 1.0))
-		if wash and _in_flame(e):
+		if wash and _inside_pulse(Vector2(e.x, e.y)):
 			mul = 1.0
 		if e.id == _cracked_id:
 			mul = 1.0
@@ -1016,7 +1098,7 @@ func _drones(dt: float) -> void:
 		unit.lane = _drone_lane(index - 1, want)
 		unit.angle += dt * orbit
 		var pos := Vector2(unit.x, unit.y)
-		var escort: bool = has_combo("escort") and bool(owned.get("flame", false))
+		var escort: bool = has_combo("escort") and bool(owned.get("pulse", false))
 		if escort:
 			var dest := _escort_point(index - 1, want)
 			pos += (dest - pos).limit_length(fly * dt)
@@ -1053,7 +1135,7 @@ func _drones(dt: float) -> void:
 			continue
 		unit.shoot_cd -= dt
 		if unit.shoot_cd <= 0.0:
-			var tgt := _flame_target(pos, attack) if escort else _aim_at(Profile.aim_for("drone"), pos, detect, true, attack)
+			var tgt := _pulse_target(pos, attack) if escort else _aim_at(Profile.aim_for("drone"), pos, detect, true, attack)
 			if tgt:
 				unit.shoot_cd = shoot_every
 				deal(tgt, _damage("drone", "upgrades.drone_damage_pct"), 0.0, "drone")
@@ -1065,18 +1147,18 @@ func _drones(dt: float) -> void:
 		unit.missile_cd -= dt
 		if unit.missile_cd > 0.0:
 			continue
-		var tgt2 := _flame_target(pos, attack) if escort else _aim_at(Profile.aim_for("drone"), pos, detect, true, attack)
-		if tgt2 == null:
+		var burst := miss_rank * int(Balance.getv("upgrades.drone_missiles_per"))
+		var picks := _pulse_targets(pos, attack, burst) if escort else _pick_distinct(Profile.aim_for("drone"), pos, attack, burst, {})
+		if picks.is_empty():
 			continue
 		unit.missile_cd = float(Balance.getv("drone.missile_reload"))
-		var burst := miss_rank * int(Balance.getv("upgrades.drone_missiles_per"))
 		var missile_dmg := _damage("drone", "upgrades.drone_damage_pct") * float(Balance.getv("drone.missile_frac"))
-		for _n in burst:
+		for tgt2 in picks:
 			var shot := Shot.new()
 			shot.kind = "drone_missile"
 			shot.x = unit.x
 			shot.y = unit.y
-			shot.ang = (Vector2(tgt2.x, tgt2.y) - pos).angle() + randf_range(-0.25, 0.25)
+			shot.ang = (Vector2(tgt2.x, tgt2.y) - pos).angle()
 			shot.speed = float(Balance.getv("missile.speed")) * 0.75
 			shot.cruise = shot.speed
 			shot.max_range = attack
@@ -1117,6 +1199,14 @@ func _enemies(dt: float) -> void:
 		if e.kind == "cross":
 			_step_cross(e, dt, line_y)
 			continue
+		if e.event_boss:
+			e.shoot_cd -= dt
+			if e.shoot_cd <= 0.0:
+				e.shoot_cd = maxf(0.38, 1.15 - float(event_tier) * 0.028)
+				hurt(e.attack)
+				arcs.append({"pts": [Vector2(e.x, e.y), Vector2(_player.x, line_y)], "life": 0.12, "kind": "enemy"})
+			continue
+		var drag := _pulse_drag(e)
 		var gap: float = line_y - float(e.y)
 		if e.weapon_range > 1.0 and gap <= e.weapon_range and gap > -e.radius:
 			e.shoot_cd -= dt
@@ -1124,10 +1214,10 @@ func _enemies(dt: float) -> void:
 				e.shoot_cd = float(Balance.getv("enemy.fire_interval"))
 				hurt(e.attack)
 				arcs.append({"pts": [Vector2(e.x, e.y), Vector2(e.x, line_y)], "life": 0.1, "kind": "enemy"})
-			_weave(e, dt, _width, margin, 0.35)
+			_weave(e, dt * drag, _width, margin, 0.35)
 			continue
-		_weave(e, dt, _width, margin, 1.0)
-		e.y += e.forward * dt
+		_weave(e, dt * drag, _width, margin, 1.0)
+		e.y += e.forward * dt * drag
 		# The hull is the full width of the bottom edge. A ram lands when the
 		# drawn shape, not the old world circle, touches that line.
 		if e.weapon_range <= 1.0:
@@ -1139,14 +1229,15 @@ func _enemies(dt: float) -> void:
 
 func _step_mine(e: Enemy, dt: float, line_y: float, margin: float) -> void:
 	# An armed mine should settle so the blast spot is readable.
-	_weave(e, dt, _width, margin, 0.2 if e.armed else 0.55)
+	var drag := _pulse_drag(e)
+	_weave(e, dt * drag, _width, margin, 0.2 if e.armed else 0.55)
 	if not e.armed:
-		e.y += e.forward * dt
+		e.y += e.forward * dt * drag
 		if e.y >= line_y * float(Balance.getv("enemy.mine_arm")):
 			e.armed = true
 			e.fuse = float(Balance.getv("enemy.mine_fuse"))
 		return
-	e.y += e.forward * 0.35 * dt
+	e.y += e.forward * 0.35 * dt * drag
 	e.fuse -= dt
 	if e.fuse <= 0.0:
 		var at := Vector2(e.x, e.y)
@@ -1158,16 +1249,17 @@ func _step_mine(e: Enemy, dt: float, line_y: float, margin: float) -> void:
 
 
 func _step_cross(e: Enemy, dt: float, line_y: float) -> void:
+	var drag := _pulse_drag(e)
 	var host := _locked_host(e)
 	if host == null:
-		e.y += e.forward * dt
-		_weave(e, dt, _width, 40.0, 0.45)
+		e.y += e.forward * dt * drag
+		_weave(e, dt * drag, _width, 40.0, 0.45)
 	else:
 		var dest := Vector2(host.x, host.y - 36.0)
 		var pos := Vector2(e.x, e.y)
 		var dist := pos.distance_to(dest)
-		e.x = move_toward(e.x, dest.x, e.side * dt)
-		e.y = move_toward(e.y, dest.y, e.forward * dt)
+		e.x = move_toward(e.x, dest.x, e.side * dt * drag)
+		e.y = move_toward(e.y, dest.y, e.forward * dt * drag)
 		e.vx = 0.0
 		# Healing starts once it is actually on the ship, not from across the field.
 		if dist <= 80.0:
@@ -1417,7 +1509,7 @@ func _keep_life(list: Array) -> void:
 func deal(e: Enemy, raw: float, pen: float, cause: String) -> void:
 	if e.gone or raw <= 0.0:
 		return
-	if e.kind == "chevron" and e.stun <= 0.0 and e.guard <= 0.0:
+	if e.kind == "chevron" and not e.event_boss and e.stun <= 0.0 and e.guard <= 0.0:
 		e.guard = float(Balance.getv("enemy.chevron_block"))
 		e.flash = 0.1
 		_floater(e.x, e.y - e.radius, "BLOCK", UIKit.MUTED)
@@ -1431,18 +1523,29 @@ func deal(e: Enemy, raw: float, pen: float, cause: String) -> void:
 	if cause == "rail" and randf() < Profile.rail_crit_chance():
 		raw *= Profile.rail_crit_mult()
 		crit = true
+	raw *= 1.0 + Profile.hostile_bonus(e.kind)
 	var dealt := Formulas.mitigate(raw, defense, pen)
-	e.hp -= dealt
+	if e.event_boss:
+		e.hp = 1.0
+		e.hp_max = 1.0
+		event_damage += dealt
+		var tier := int(event_damage / 6000.0)
+		if tier != event_tier:
+			event_tier = tier
+			e.defense = 4.0 + float(tier) * 2.4
+			e.attack = 1.4 + float(tier) * 0.72
+	else:
+		e.hp -= dealt
 	if cause != "" and cause != "dev":
 		var bucket := "laser" if cause == "explode" else cause
 		_dmg_by[bucket] = float(_dmg_by.get(bucket, 0.0)) + dealt
 	e.flash = 0.1
-	var spam := cause == "flame" or cause == "laser" or cause == "drone"
+	var spam := cause == "pulse" or cause == "laser" or cause == "drone"
 	if not spam or _sim_t - e.num_at >= 0.22:
 		if spam:
 			e.num_at = _sim_t
 		_floater(e.x, e.y - e.radius, str(int(round(dealt))), UIKit.AMBER if crit else UIKit.TEXT)
-	if e.hp <= 0.0:
+	if e.hp <= 0.0 and not e.event_boss:
 		kill_enemy(e, cause)
 
 
@@ -1466,7 +1569,7 @@ func kill_enemy(e: Enemy, cause: String) -> void:
 		e.armed = false
 	if e.kind == "diamond" and cause != "dev":
 		_split_diamond(e)
-	var burst := (cause == "laser" and rank("laser_explode") > 0) or (has_combo("cook") and _in_flame(e))
+	var burst := (cause == "laser" and rank("laser_explode") > 0) or (has_combo("cook") and _inside_pulse(Vector2(e.x, e.y)))
 	if burst:
 		_death_burst(e)
 
@@ -1519,6 +1622,13 @@ func _die() -> void:
 		return
 	alive = false
 	menu_hold = true
+	if event_mode:
+		_close_event()
+		banner = "ATTEMPT OVER"
+		banner_life = 4.0
+		Sfx.play("dead")
+		_show_event_over()
+		return
 	banner = "HULL LOST"
 	banner_life = 4.0
 	Sfx.play("dead")
@@ -1636,6 +1746,7 @@ func _damage(weapon: String, bonus_path: String = "") -> float:
 	dmg *= Profile.damage_multiplier(weapon)
 	if not bonus_path.is_empty():
 		dmg *= 1.0 + float(Balance.getv(bonus_path)) * float(rank(weapon + "_damage"))
+	dmg *= Alliances.weapon_mul(weapon)
 	return dmg
 
 
@@ -1729,7 +1840,7 @@ func _refresh_tray() -> void:
 		return
 	for child in _tray_row.get_children():
 		child.queue_free()
-	for kind in ["rail", "missile", "laser", "tesla", "drone", "flame"]:
+	for kind in ["rail", "missile", "laser", "tesla", "drone", "pulse"]:
 		_tray_row.add_child(_weapon_button(kind))
 
 
@@ -1796,8 +1907,8 @@ func _open_card(kind: String) -> void:
 	_fill_stats()
 	if not owned.get(kind, false):
 		return
-	if kind == "flame":
-		col.add_child(UIKit.label("Hits every ship in the cone.", 13, UIKit.MUTED, true))
+	if kind == "pulse":
+		col.add_child(UIKit.label("Hits each ship once, and slows whatever the wave covers.", 13, UIKit.MUTED, true))
 		return
 	col.add_child(UIKit.label("TARGET", 12, UIKit.MUTED, true))
 	var grid := GridContainer.new()
@@ -1863,6 +1974,7 @@ func _stat_text(kind: String) -> String:
 		"missile":
 			var reload := Formulas.reload_time(float(Balance.getv("missile.reload")), float(Balance.getv("upgrades.missile_reload_sec")), rank("missile_reload"), float(Balance.getv("missile.reload_min"))) / _haste
 			var text := "DAMAGE  %d\nRELOAD  %.2fs\nRANGE  %d\nSPEED  %d\nCOUNT  %d\nBLAST  %d" % [int(round(_damage("missile"))), reload, int(_missile_reach()), int(Profile.missile_speed()), Profile.missile_count(), int(round(float(Balance.getv("missile.aoe")) * pow(1.0 + float(Balance.getv("upgrades.missile_aoe_pct")), float(rank("missile_aoe")))))]
+			text += "\nLOCKS  one ship each"
 			if rank("missile_split") > 0:
 				text += "\nSPLIT  %d" % (int(Balance.getv("upgrades.missile_split_per")) * rank("missile_split"))
 			return text
@@ -1877,9 +1989,9 @@ func _stat_text(kind: String) -> String:
 			var rate := 1.0 / _shot_interval("drone.rate", "drone.rate_per_level")
 			var count := Formulas.count_with_rank(int(Balance.getv("drone.count")), int(Balance.getv("upgrades.drone_count_per")), rank("drone_count"))
 			return "DAMAGE  %d\nRATE  %.2f /s\nDRONES  %d\nDETECT  %d\nATTACK  %d" % [int(round(_damage("drone", "upgrades.drone_damage_pct"))), rate, count, int(_reach("drone.detect")), int(minf(float(Balance.getv("drone.range")), _reach("drone.detect")))]
-		"flame":
-			var interval := float(Balance.getv("flame.tick")) / _haste
-			return "DAMAGE  %d / tick\nRATE  %.2f /s\nREACH  %d\nCONE  %d°" % [int(round(_damage("flame", "upgrades.flame_damage_pct"))), 1.0 / maxf(interval, 0.05), int(flame_reach()), int(round(rad_to_deg(flame_half_angle()) * 2.0))]
+		"pulse":
+			var reload := float(Balance.getv("pulse.reload")) / _haste
+			return "DAMAGE  %d\nRELOAD  %.2fs\nLENGTH  %d\nSPEED  %d\nSLOW  %d%%" % [int(round(_damage("pulse", "upgrades.pulse_damage_pct"))), reload, int(pulse_length()), int(Balance.getv("pulse.speed")), int(round(pulse_slow() * 100.0))]
 	return ""
 
 
@@ -2041,19 +2153,8 @@ func _build_pause() -> void:
 	var resume := UIKit.button("RESUME", true)
 	resume.pressed.connect(toggle_pause)
 	box.add_child(resume)
-	var notes := UIKit.button("FIELD NOTES", false)
-	notes.pressed.connect(func() -> void:
-		var root := get_tree().current_scene
-		if root and root.has_method("show_notes"):
-			root.show_notes()
-	)
-	box.add_child(notes)
 	var abandon := UIKit.button("ABANDON RUN", false)
-	abandon.pressed.connect(func() -> void:
-		Profile.note_round(round_num)
-		Profile.record_run(_run_report())
-		leave.emit(false)
-	)
+	abandon.pressed.connect(_abandon)
 	box.add_child(abandon)
 
 
@@ -2123,46 +2224,63 @@ func has_combo(id: String) -> bool:
 	return bool(combos.get(id, false))
 
 
-func _in_flame(e: Enemy) -> bool:
-	return _point_in_flame(Vector2(e.x, e.y))
-
-
-func _point_in_flame(at: Vector2) -> bool:
-	if not owned.get("flame", false):
-		return false
-	var rel := at - _player
-	var dist := rel.length()
-	if dist > flame_reach() or dist < 1.0:
-		return false
-	return absf(angle_difference(-PI * 0.5, rel.angle())) <= flame_half_angle()
-
-
-func _any_in_flame() -> bool:
-	for e in enemies:
-		if not e.gone and _in_flame(e):
+func _inside_pulse(at: Vector2) -> bool:
+	for wave in pulses:
+		if _wave_covers(wave, at.x, at.y):
 			return true
 	return false
 
 
-func _flame_target(origin: Vector2, attack: float) -> Enemy:
-	var best: Enemy = null
-	var best_d := attack
+func _wave_covers(wave: Pulse, x: float, y: float) -> bool:
+	return y >= wave.front and y <= wave.back
+
+
+func _pulse_drag(e: Enemy) -> float:
+	var slow := 0.0
+	for wave in pulses:
+		if _wave_covers(wave, e.x, e.y):
+			slow = maxf(slow, wave.slow)
+	return 1.0 - slow
+
+
+func _pulse_busy() -> bool:
 	for e in enemies:
-		if e.gone or not _in_flame(e):
+		if not e.gone and _inside_pulse(Vector2(e.x, e.y)):
+			return true
+	return false
+
+
+func _pulse_target(origin: Vector2, attack: float) -> Enemy:
+	var found := _pulse_targets(origin, attack, 1)
+	return found[0] if not found.is_empty() else null
+
+
+func _pulse_targets(origin: Vector2, attack: float, count: int) -> Array:
+	var pool: Array = []
+	for e in enemies:
+		if e.gone or not _inside_pulse(Vector2(e.x, e.y)):
 			continue
-		var dist := origin.distance_to(Vector2(e.x, e.y))
-		if dist <= best_d:
-			best_d = dist
-			best = e
-	return best
+		if origin.distance_to(Vector2(e.x, e.y)) > attack:
+			continue
+		pool.append(e)
+	pool.sort_custom(func(a: Enemy, b: Enemy) -> bool:
+		return origin.distance_to(Vector2(a.x, a.y)) < origin.distance_to(Vector2(b.x, b.y))
+	)
+	if pool.size() > count:
+		pool.resize(count)
+	return pool
 
 
 func _escort_point(index: int, count: int) -> Vector2:
 	var side := -1.0 if index % 2 == 0 else 1.0
 	if count <= 1:
 		side = 0.0
-	var ang := -PI * 0.5 + side * flame_half_angle() * 0.85
-	return _player + Vector2(cos(ang), sin(ang)) * flame_reach() * 0.45
+	var y := _player.y - pulse_length() * 0.5
+	if not pulses.is_empty():
+		var wave: Pulse = pulses[0]
+		y = (wave.front + wave.back) * 0.5
+	var x := _width * 0.5 + side * (_width * 0.5 - 70.0)
+	return Vector2(clampf(x, 36.0, _width - 36.0), y)
 
 
 func _relay_list(origin: Vector2, count: int, reach: float, ignore_id: int) -> Array:
@@ -2223,7 +2341,7 @@ func _offer_combos(pool: Array) -> void:
 
 func _roll_cards() -> Array:
 	var pool: Array = []
-	for weapon in ["missile", "laser", "tesla", "drone", "flame"]:
+	for weapon in ["missile", "laser", "tesla", "drone", "pulse"]:
 		if Profile.weapon_unlocked(weapon) and not owned.get(weapon, false):
 			pool.append({"id": "acq_" + weapon, "title": "ARM " + _weapon_name(weapon).to_upper(), "body": _acquire_body(weapon), "weight": 5})
 	_add_upgrade(pool, "rail_damage", "rail", "RAIL DAMAGE", "Damage +15% for the railgun.", int(Balance.getv("upgrades.rail_damage_max")))
@@ -2231,7 +2349,7 @@ func _roll_cards() -> Array:
 	_add_upgrade(pool, "rail_static", "rail", "STATIC", "The round is charged. On a hit it jumps to one nearby ship for 25% damage.", int(Balance.getv("upgrades.rail_static_max")))
 	_add_upgrade(pool, "missile_aoe", "missile", "WIDER BLAST", "Explosion radius +15%.", int(Balance.getv("upgrades.missile_aoe_max")))
 	_add_upgrade(pool, "missile_reload", "missile", "FASTER RELOAD", "Missiles reload 0.55 seconds faster.", int(Balance.getv("upgrades.missile_reload_max")))
-	_add_upgrade(pool, "missile_split", "missile", "SPLIT", "On impact, extra missiles break away. They home like a normal missile, a little smaller, at half damage.", int(Balance.getv("upgrades.missile_split_max")))
+	_add_upgrade(pool, "missile_split", "missile", "SPLIT", "On impact, extra missiles break away. Each one locks a different ship, a little smaller, at half damage.", int(Balance.getv("upgrades.missile_split_max")))
 	_add_upgrade(pool, "laser_rate", "laser", "FASTER BEAM", "The laser ticks damage more often.", int(Balance.getv("upgrades.laser_rate_max")))
 	_add_upgrade(pool, "laser_reflect", "laser", "REFLECT", "The beam jumps to another ship at half damage.", int(Balance.getv("upgrades.laser_reflect_max")))
 	_add_upgrade(pool, "laser_explode", "laser", "DETONATE", "Ships destroyed by the laser burst for 18% of their hull.", int(Balance.getv("upgrades.laser_explode_max")))
@@ -2241,9 +2359,9 @@ func _roll_cards() -> Array:
 	_add_upgrade(pool, "drone_damage", "drone", "DRONE DAMAGE", "Each drone hits 12% harder.", int(Balance.getv("upgrades.drone_damage_max")))
 	_add_upgrade(pool, "drone_count", "drone", "MORE DRONES", "Launch 1 more drone.", int(Balance.getv("upgrades.drone_count_max")))
 	_add_upgrade(pool, "drone_missiles", "drone", "DRONE MISSILES", "Each drone gains a missile every 2 seconds.", int(Balance.getv("upgrades.drone_missiles_max")))
-	_add_upgrade(pool, "flame_range", "flame", "LONGER FLAME", "Flame reach +500, up to 2500.", int(Balance.getv("upgrades.flame_range_max")))
-	_add_upgrade(pool, "flame_damage", "flame", "HOTTER FLAME", "Flame ticks +15% damage.", int(Balance.getv("upgrades.flame_damage_max")))
-	_add_upgrade(pool, "flame_width", "flame", "WIDER FLAME", "The cone opens 10% wider.", int(Balance.getv("upgrades.flame_width_max")))
+	_add_upgrade(pool, "pulse_damage", "pulse", "HEAVIER PULSE", "The wave hits harder on contact.", int(Balance.getv("upgrades.pulse_damage_max")))
+	_add_upgrade(pool, "pulse_length", "pulse", "LONGER WAVE", "The wave is 250 longer.", int(Balance.getv("upgrades.pulse_length_max")))
+	_add_upgrade(pool, "pulse_slow", "pulse", "HEAVIER WAKE", "Ships in the wave are slowed a further 5%.", int(Balance.getv("upgrades.pulse_slow_max")))
 	_offer_combos(pool)
 	if pool.size() < 3:
 		pool.append({"id": "util_heal", "title": "PATCH THE HULL", "body": "Restore %d%% of max hull." % int(float(Balance.getv("utility.heal_frac")) * 100.0), "weight": 2})
@@ -2316,7 +2434,7 @@ func _apply_card(card_id: String) -> void:
 func _run_report() -> Dictionary:
 	var only_rail := true
 	var fitted := 1
-	for weapon in ["missile", "laser", "tesla", "drone", "flame"]:
+	for weapon in ["missile", "laser", "tesla", "drone", "pulse"]:
 		if owned.get(weapon, false):
 			only_rail = false
 			fitted += 1
@@ -2324,6 +2442,10 @@ func _run_report() -> Dictionary:
 		"kills": _kill_by.duplicate(),
 		"damage": _dmg_by.duplicate(),
 		"round": round_num,
+		"level": match_level,
+		"kills_n": kills,
+		"gold": int(gold_run),
+		"hull_lost": int(round(hull_lost)),
 		"rail_only": only_rail,
 		"full_fit": fitted >= 6,
 		"low_hull": _low_round > 0 and round_num > _low_round,
@@ -2342,6 +2464,7 @@ func _show_gameover() -> void:
 	_over_layer.add_child(box)
 	box.add_child(UIKit.label("LINE BROKEN", 30, UIKit.DANGER, false, true))
 	box.add_child(UIKit.label("Round %d    Level %d" % [round_num, match_level], 18, UIKit.TEXT, true))
+	box.add_child(UIKit.label("Score %s" % _score_text(_run_score_now()), 18, UIKit.AMBER, true))
 	box.add_child(UIKit.label("%d kills    %d gold banked" % [kills, int(gold_run)], 16, UIKit.MUTED, true))
 	box.add_child(UIKit.label(Profile.act_line(), 16, UIKit.AMBER, true))
 	box.add_child(UIKit.progress_bar(Profile.act_ratio(), UIKit.AMBER))
@@ -2395,8 +2518,9 @@ func _show_run_stats() -> void:
 	center.add_child(col)
 	col.add_child(UIKit.label("RUN STATS", 26, UIKit.AMBER, false, true))
 	col.add_child(UIKit.label("Round %d    Level %d" % [round_num, match_level], 16, UIKit.MUTED, true))
+	col.add_child(UIKit.label("Score %s" % _score_text(_run_score_now()), 16, UIKit.AMBER, true))
 	col.add_child(UIKit.label("DAMAGE", 16, UIKit.AMBER, false, true))
-	for weapon in ["rail", "missile", "laser", "tesla", "drone", "flame"]:
+	for weapon in ["rail", "missile", "laser", "tesla", "drone", "pulse"]:
 		var dealt := int(round(float(_dmg_by.get(weapon, 0.0))))
 		if dealt <= 0 and weapon != "rail" and not owned.get(weapon, false):
 			continue
@@ -2423,6 +2547,100 @@ func _clear_over() -> void:
 	for child in _over_layer.get_children():
 		if not (child is ColorRect):
 			child.queue_free()
+
+
+func _run_score_now() -> float:
+	var total := 0.0
+	for kind in _kill_by:
+		total += Formulas.hostile_score(str(kind)) * float(_kill_by[kind])
+	return snappedf(total, 0.01)
+
+
+func _score_text(n: float) -> String:
+	var whole := int(floor(n + 0.0000001))
+	var frac := int(round((n - float(whole)) * 100.0))
+	if frac >= 100:
+		whole += 1
+		frac = 0
+	return "%s.%02d" % [_commas(whole), frac]
+
+
+func _event_bar() -> float:
+	return fposmod(event_damage, 6000.0) / 6000.0
+
+
+func _start_event() -> void:
+	_player = player_pos()
+	_width = float(Balance.getv("field.width"))
+	var kind := Alliances.event_kind()
+	var e := Enemy.new()
+	e.id = _next_id
+	_next_id += 1
+	e.kind = kind
+	e.event_boss = true
+	e.hp = 1.0
+	e.hp_max = 1.0
+	e.defense = 4.0
+	e.attack = 1.4
+	e.forward = 0.0
+	e.side = 0.0
+	e.weapon_range = 9000.0
+	e.radius = 90.0
+	e.bulk = 5.0
+	e.x = _width * 0.5
+	e.lane = e.x
+	e.sway = 0.0
+	e.y = maxf(180.0, _player.y - minf(3400.0, _player.y * 0.46))
+	e.shoot_cd = 1.4
+	e.wobble = 0.0
+	enemies.append(e)
+	_alive += 1
+	event_boss_id = e.id
+	banner = "WEEKLY %s" % Formulas.hostile_name(kind).to_upper()
+	banner_life = 2.2
+
+
+func _close_event() -> void:
+	if _event_paid:
+		return
+	_event_paid = true
+	_event_points = Alliances.finish_attempt(event_damage)
+	Profile.event_loadout = false
+
+
+func _abandon() -> void:
+	if event_mode:
+		_close_event()
+		leave.emit(false)
+		return
+	Profile.note_round(round_num)
+	Profile.record_run(_run_report())
+	leave.emit(false)
+
+
+func _show_event_over() -> void:
+	_clear_over()
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.offset_left = -190
+	box.offset_right = 190
+	box.offset_top = -180
+	box.offset_bottom = 220
+	box.add_theme_constant_override("separation", 8)
+	_over_layer.add_child(box)
+	box.add_child(UIKit.label("ATTEMPT OVER", 28, UIKit.AMBER, false, true))
+	box.add_child(UIKit.label("Damage %s" % _commas(int(event_damage)), 18, UIKit.TEXT, true))
+	box.add_child(UIKit.label("Alliance points +%d" % _event_points, 16, UIKit.AMBER, true))
+	var left := Alliances.event_state()
+	box.add_child(UIKit.label("Challenges left today  %d" % int(left.get("tries_left", 0)), 15, UIKit.MUTED, true))
+	if int(left.get("tries_left", 0)) > 0:
+		var again := UIKit.button("NEXT CHALLENGE", true)
+		again.pressed.connect(func() -> void: leave.emit(true))
+		box.add_child(again)
+	var back := UIKit.button("EVENT", false)
+	back.pressed.connect(func() -> void: leave.emit(false))
+	box.add_child(back)
+	_over_layer.visible = true
 
 
 func _stat_row(label: String, value: int) -> String:
@@ -2454,6 +2672,14 @@ func _refresh_hud() -> void:
 		return
 	sync_hull_max()
 	_hull_label.text = "HULL %d/%d" % [int(ceil(hull)), int(ceil(hull_max))]
+	if event_mode:
+		_meta_label.text = "DAMAGE %s   TIER %d" % [_commas(int(event_damage)), event_tier + 1]
+		_act_label.text = "ALL RESEARCH ONLINE"
+		_hull_fill.anchor_right = clampf(hull / maxf(hull_max, 1.0), 0.0, 1.0)
+		_xp_fill.anchor_right = _event_bar()
+		_act_fill.anchor_right = 0.0
+		_fill_stats()
+		return
 	var need := Formulas.xp_needed(float(Balance.getv("xp.match_base")), float(Balance.getv("xp.match_per_level")), match_level)
 	_meta_label.text = "LV %d   ROUND %d   GOLD %d" % [match_level, round_num, int(gold_run)]
 	_act_label.text = Profile.act_line()
@@ -2475,8 +2701,8 @@ func _weapon_name(id: String) -> String:
 			return "Tesla"
 		"drone":
 			return "Drones"
-		"flame":
-			return "Flamethrower"
+		"pulse":
+			return "Pulse"
 	return id
 
 
@@ -2490,6 +2716,6 @@ func _acquire_body(id: String) -> String:
 			return "Chains between ships and stuns the first hardest."
 		"drone":
 			return "Two escorts to start. Fast, light, and upgradable."
-		"flame":
-			return "A short cone. Cooks clustered light ships."
+		"pulse":
+			return "A wave across the lane. Light damage the moment it touches a ship, and a slow while the wave covers it."
 	return ""

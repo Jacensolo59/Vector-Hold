@@ -26,10 +26,9 @@ Where the code lives:
 - scripts/battle.gd          the match: spawns, weapons, damage, UI
 - scripts/field_view.gd      line-art drawing only
 - scripts/dev_console.gd     the balance console
-- scripts/main.gd            menu, research, settings, these notes
+- scripts/main.gd            menu, research, settings, hostiles
 - scripts/shapes.gd          geometric ship and enemy outlines
 - scripts/sfx.gd             synthesized beeps, no audio files
 - scripts/self_test.gd       checks the formulas against the design doc
 
 Read the other notes in this folder for enemies, weapons, upgrades, research, and the console.
-The same files are the Field Notes screen inside the game.
